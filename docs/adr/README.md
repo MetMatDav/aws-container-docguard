@@ -1,0 +1,26 @@
+# Architecture Decision Records (ADRs)
+
+Every non-trivial architectural, security, or FinOps decision is recorded here before or as it is implemented.
+
+## Planned ADR Index
+
+| ID | Title | Status | Target Phase |
+| --- | --- | --- | --- |
+| `0001` | Why containers (`pymupdf` + `tesseract` + Spot) over Lambda + Textract | Planned | Phase 1 / 2 |
+| `0002` | Ephemeral VPC topology: 1 NAT Gateway (lab) vs. 2 NAT Gateways (prod HA) | Planned | Phase 3 |
+| `0003` | DynamoDB over Aurora PostgreSQL and Aurora DSQL for job state & audit | Planned | Phase 0 / 1 |
+| `0004` | Bedrock Converse API: Route A (local OCR + text models) vs. Route B (multimodal) and multi-provider selection | Planned | Phase 2 |
+| `0005` | Deterministic financial gate (`Decimal`) and human-in-the-loop (`NEEDS_REVIEW`) state machine | Planned | Phase 1 |
+| `0006` | Amazon ECS (Fargate / Fargate Spot) vs. Amazon EKS (Auto Mode + KEDA + Spot) break-even criteria | Planned | Phase 5 |
+| `0007` | Kubernetes workload security: EKS Pod Identity, Kyverno admission guardrails, and NetworkPolicies | Planned | Phase 4 |
+| `0008` | Minimal static UI served by `api` container vs. dedicated frontend stack | Planned | Phase 1 |
+
+## ADR Template (5 Required Sections)
+
+Every ADR file (`docs/adr/NNNN-short-kebab-title.md`) must include:
+
+1. **Status & Date** (`Proposed` | `Accepted` | `Superseded`)
+2. **Context** (problem, constraints, budget or security forces)
+3. **Decision** (what we chose and exact boundaries)
+4. **Alternatives Considered** (rejected options and why)
+5. **Consequences & Verification** (trade-offs, cost impact, and the exact test names or evidence files proving the decision)
