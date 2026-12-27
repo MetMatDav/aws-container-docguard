@@ -17,7 +17,12 @@ help:
 check-tools:
 	@for cmd in docker terraform aws python3 uv git kubectl kind helm; do \
 		if command -v $$cmd >/dev/null 2>&1; then \
-			printf "  [ok] %-10s %s\n" "$$cmd" "$$($$cmd --version 2>/dev/null | head -n 1)"; \
+			case $$cmd in \
+				kubectl) ver="$$(kubectl version --client 2>/dev/null | head -n 1)" ;; \
+				helm)    ver="$$(helm version --short 2>/dev/null | head -n 1)" ;; \
+				*)       ver="$$($$cmd --version 2>/dev/null | head -n 1)" ;; \
+			esac; \
+			printf "  [ok] %-10s %s\n" "$$cmd" "$$ver"; \
 		else \
 			printf "  [--] %-10s not installed\n" "$$cmd"; \
 		fi; \
