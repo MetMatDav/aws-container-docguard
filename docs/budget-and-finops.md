@@ -32,3 +32,4 @@ Before ending **every** AWS lab session:
 | Date | Phase / Session | Duration | Services Active | Actual Cost (USD) | Cumulative (USD) | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | 2026-12-24 | Foundation & Design | 0h AWS | None (local only) | `$0.00` | `$0.00` | Repo, spec, roadmap initialized |
+| 2026-12-28 | Phase 0: Bedrock Probe & Budgets | ~15m AWS | Bedrock (`converse` probe), AWS Budgets | `< $0.01` *(est.)* | `< $0.01` | Live PDF/PNG probe across 6 Route B models (`maxTokens=128`); `$20` monthly budget deployed (`HEALTHY`) in isolated sandbox member account |

@@ -1,0 +1,9 @@
+# Copy to terraform.tfvars (gitignored) and replace with your real email address,
+# or pass TF_VAR_budget_alert_emails='["you@example.com"]' at apply time.
+aws_region               = "us-east-1"
+project_prefix           = "docguard"
+environment              = "lab"
+cost_center              = "docguard"
+monthly_budget_limit_usd = 20
+budget_alert_thresholds  = [25, 50, 75, 100]
+budget_alert_emails      = ["alerts@example.com"]
