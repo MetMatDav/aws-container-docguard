@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DocGuard - Invoice Audit Console</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6f7f9;
+      --card: #ffffff;
+      --border: #d8dee6;
+      --text: #16202a;
+      --muted: #5a6675;
+      --accent: #0f52ba;
+      --ok: #137333;
+      --warn: #b06000;
+      --err: #c5221f;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      background: #0d1b2a;
+      color: #fff;
+      padding: 1rem 1.5rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    header h1 { margin: 0; font-size: 1.15rem; font-weight: 600; }
+    header span { font-size: 0.85rem; color: #b8c7d9; }
+    main { max-width: 1100px; margin: 1.5rem auto; padding: 0 1rem; display: grid; gap: 1.25rem; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1.1rem 1.25rem;
+    }
+    .row { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center; }
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 0.5rem 0.9rem;
+      font-size: 0.9rem;
+      cursor: pointer;
+    }
+    button.secondary { background: #e8edf3; color: var(--text); }
+    button.approve { background: var(--ok); }
+    button.reject { background: var(--err); }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    input[type="text"], select {
+      padding: 0.45rem 0.6rem;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 0.9rem;
+    }
+    table { width: 100%; border-collapse: collapse; margin-top: 0.75rem; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 0.55rem 0.5rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; }
+    .badge {
+      display: inline-block;
+      padding: 0.15rem 0.5rem;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      background: #e8edf3;
+    }
+    .badge.APPROVED_AUTO, .badge.APPROVED_HUMAN { background: #e6f4ea; color: var(--ok); }
+    .badge.NEEDS_REVIEW { background: #fef7e0; color: var(--warn); }
+    .badge.REJECTED, .badge.FAILED { background: #fce8e6; color: var(--err); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; }
+    .msg { margin-top: 0.6rem; font-size: 0.88rem; }
+    .msg.err { color: var(--err); }
+    .msg.ok { color: var(--ok); }
+    ul.findings { margin: 0.25rem 0 0; padding-left: 1.1rem; color: var(--err); font-size: 0.8rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>aws-container-docguard</h1>
+    <span>Deterministic Invoice Audit &amp; Human Review Console</span>
+  </header>
+  <main>
+    <section class="card">
+      <h2 style="margin-top:0;font-size:1rem;">Upload PDF Invoice</h2>
+      <form id="upload-form" class="row">
+        <input id="pdf-file" type="file" accept="application/pdf,.pdf" required />
+        <button id="upload-btn" type="submit">Submit Job</button>
+      </form>
+      <div id="upload-msg" class="msg"></div>
+    </section>
+
+    <section class="card">
+      <div class="row" style="justify-content:space-between;">
+        <h2 style="margin:0;font-size:1rem;">Jobs</h2>
+        <div class="row">
+          <select id="status-filter">
+            <option value="">All statuses</option>
+            <option value="QUEUED">QUEUED</option>
+            <option value="PROCESSING">PROCESSING</option>
+            <option value="APPROVED_AUTO">APPROVED_AUTO</option>
+            <option value="NEEDS_REVIEW">NEEDS_REVIEW</option>
+            <option value="APPROVED_HUMAN">APPROVED_HUMAN</option>
+            <option value="REJECTED">REJECTED</option>
+            <option value="FAILED">FAILED</option>
+          </select>
+          <button id="refresh-btn" class="secondary" type="button">Refresh</button>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Job / File</th>
+            <th>Status</th>
+            <th>Extracted Invoice</th>
+            <th>Telemetry (Model / Cost)</th>
+            <th>Review</th>
+          </tr>
+        </thead>
+        <tbody id="jobs-body">
+          <tr><td colspan="5">Loading...</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+
+  <script>
+    const uploadForm = document.getElementById("upload-form");
+    const uploadBtn = document.getElementById("upload-btn");
+    const uploadMsg = document.getElementById("upload-msg");
+    const statusFilter = document.getElementById("status-filter");
+    const refreshBtn = document.getElementById("refresh-btn");
+    const jobsBody = document.getElementById("jobs-body");
+
+    function el(tag, text, cls) {
+      const node = document.createElement(tag);
+      if (text !== undefined && text !== null) node.textContent = String(text);
+      if (cls) node.className = cls;
+      return node;
+    }
+
+    async function loadJobs() {
+      const status = statusFilter.value;
+      const url = status ? `/jobs?status=${encodeURIComponent(status)}` : "/jobs";
+      const res = await fetch(url);
+      if (!res.ok) {
+        jobsBody.replaceChildren(el("tr", "Failed to load jobs"));
+        return;
+      }
+      const jobs = await res.json();
+      jobsBody.replaceChildren();
+      if (!jobs.length) {
+        const tr = document.createElement("tr");
+        const td = el("td", "No jobs found.");
+        td.colSpan = 5;
+        tr.appendChild(td);
+        jobsBody.appendChild(tr);
+        return;
+      }
+      for (const job of jobs) {
+        const tr = document.createElement("tr");
+
+        const tdId = document.createElement("td");
+        tdId.appendChild(el("div", job.filename));
+        tdId.appendChild(el("div", job.job_id, "mono"));
+        tdId.appendChild(el("div", `${job.page_count}p · ${job.size_bytes} B`, "mono"));
+        tr.appendChild(tdId);
+
+        const tdStatus = document.createElement("td");
+        tdStatus.appendChild(el("span", job.status, `badge ${job.status}`));
+        if (job.validation && job.validation.findings && job.validation.findings.length) {
+          const ul = el("ul", null, "findings");
+          for (const f of job.validation.findings) {
+            ul.appendChild(el("li", `${f.code}: ${f.message}`));
+          }
+          tdStatus.appendChild(ul);
+        }
+        if (job.error_message) {
+          tdStatus.appendChild(el("div", job.error_message, "msg err"));
+        }
+        tr.appendChild(tdStatus);
+
+        const tdExt = document.createElement("td");
+        if (job.extraction) {
+          const e = job.extraction;
+          tdExt.appendChild(el("div", `${e.invoice_number} (${e.vendor})`));
+          tdExt.appendChild(el("div", `Sub ${e.subtotal} + Tax ${e.tax} = ${e.total} ${e.currency}`, "mono"));
+        } else {
+          tdExt.textContent = "-";
+        }
+        tr.appendChild(tdExt);
+
+        const tdTel = document.createElement("td");
+        if (job.telemetry) {
+          const t = job.telemetry;
+          tdTel.appendChild(el("div", `${t.model_id} (${t.route})`, "mono"));
+          tdTel.appendChild(el("div", `${t.input_tokens} in / ${t.output_tokens} out · ${t.latency_ms} ms`, "mono"));
+          tdTel.appendChild(el("div", `$${t.estimated_cost_usd} USD`, "mono"));
+        } else {
+          tdTel.textContent = "-";
+        }
+        tr.appendChild(tdTel);
+
+        const tdRev = document.createElement("td");
+        if (job.status === "NEEDS_REVIEW") {
+          const notes = document.createElement("input");
+          notes.type = "text";
+          notes.placeholder = "Reviewer note";
+          notes.style.width = "140px";
+          const wrap = el("div", null, "row");
+          const okBtn = el("button", "Approve", "approve");
+          const rejBtn = el("button", "Reject", "reject");
+          okBtn.onclick = () => submitReview(job.job_id, "APPROVED_HUMAN", notes.value);
+          rejBtn.onclick = () => submitReview(job.job_id, "REJECTED", notes.value);
+          wrap.append(notes, okBtn, rejBtn);
+          tdRev.appendChild(wrap);
+        } else if (job.reviewer_notes) {
+          tdRev.appendChild(el("div", job.reviewer_notes));
+        } else {
+          tdRev.textContent = "-";
+        }
+        tr.appendChild(tdRev);
+
+        jobsBody.appendChild(tr);
+      }
+    }
+
+    async function submitReview(jobId, decision, notes) {
+      const res = await fetch(`/jobs/${encodeURIComponent(jobId)}/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision, notes: notes || null }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        alert(`Review failed: ${err.detail || res.status}`);
+      }
+      await loadJobs();
+    }
+
+    uploadForm.addEventListener("submit", async (evt) => {
+      evt.preventDefault();
+      const fileInput = document.getElementById("pdf-file");
+      if (!fileInput.files.length) return;
+      const fd = new FormData();
+      fd.append("file", fileInput.files[0]);
+      uploadBtn.disabled = true;
+      uploadMsg.textContent = "Uploading...";
+      uploadMsg.className = "msg";
+      try {
+        const res = await fetch("/jobs", { method: "POST", body: fd });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          uploadMsg.textContent = `Rejected (${res.status}): ${body.detail || "Upload failed"}`;
+          uploadMsg.className = "msg err";
+        } else {
+          uploadMsg.textContent = `Queued job ${body.job_id}`;
+          uploadMsg.className = "msg ok";
+          fileInput.value = "";
+          await loadJobs();
+        }
+      } finally {
+        uploadBtn.disabled = false;
+      }
+    });
+
+    statusFilter.addEventListener("change", loadJobs);
+    refreshBtn.addEventListener("click", loadJobs);
+    loadJobs();
+  </script>
+</body>
+</html>

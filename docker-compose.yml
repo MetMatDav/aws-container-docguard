@@ -1,0 +1,91 @@
+services:
+  localstack:
+    image: localstack/localstack:4.2
+    environment:
+      SERVICES: s3,sqs,dynamodb
+      AWS_DEFAULT_REGION: us-east-1
+      DOCGUARD_S3_BUCKET: docguard-lab-uploads
+      DOCGUARD_SQS_DLQ_NAME: docguard-lab-jobs-dlq
+      DOCGUARD_SQS_QUEUE_NAME: docguard-lab-jobs
+      DOCGUARD_DDB_TABLE: docguard-lab-jobs
+    ports:
+      - "127.0.0.1:4566:4566"
+    volumes:
+      - ./scripts/localstack-init.sh:/etc/localstack/init/ready.d/init-aws.sh:ro
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/localstack-ready"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+    networks:
+      - docguard-net
+
+  api:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    image: docguard-api:local
+    depends_on:
+      localstack:
+        condition: service_healthy
+    environment:
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL: http://localstack:4566
+      DOCGUARD_S3_BUCKET: docguard-lab-uploads
+      DOCGUARD_SQS_QUEUE_URL: http://localstack:4566/000000000000/docguard-lab-jobs
+      DOCGUARD_DDB_TABLE: docguard-lab-jobs
+      DOCGUARD_MAX_PDF_BYTES: "4718592"
+      DOCGUARD_MAX_PDF_PAGES: "20"
+    ports:
+      - "127.0.0.1:8000:8000"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks:
+      - docguard-net
+
+  worker:
+    build:
+      context: .
+      dockerfile: services/worker/Dockerfile
+    image: docguard-worker:local
+    depends_on:
+      localstack:
+        condition: service_healthy
+    environment:
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL: http://localstack:4566
+      DOCGUARD_S3_BUCKET: docguard-lab-uploads
+      DOCGUARD_SQS_QUEUE_URL: http://localstack:4566/000000000000/docguard-lab-jobs
+      DOCGUARD_DDB_TABLE: docguard-lab-jobs
+      BEDROCK_MODE: stub
+      DOCGUARD_ROUTE: route_a_ocr
+      SQS_WAIT_SECONDS: "5"
+    stop_grace_period: 30s
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - docguard-net
+
+networks:
+  docguard-net:
+    driver: bridge

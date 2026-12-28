@@ -6,14 +6,14 @@ Every non-trivial architectural, security, or FinOps decision is recorded here b
 
 | ID | Title | Status | Target Phase |
 | --- | --- | --- | --- |
-| `0001` | Why containers (`pymupdf` + `tesseract` + Spot) over Lambda + Textract | Planned | Phase 1 / 2 |
+| `0001` | [Why containers (`pymupdf` + `tesseract` + Spot) over Lambda + Textract](0001-containers-over-lambda-and-textract.md) | Accepted | Phase 1 / 2 |
 | `0002` | Ephemeral VPC topology: 1 NAT Gateway (lab) vs. 2 NAT Gateways (prod HA) | Planned | Phase 3 |
 | `0003` | [DynamoDB over Aurora PostgreSQL and Aurora DSQL for job state & audit](0003-dynamodb-over-aurora-postgresql-and-dsql.md) | Accepted | Phase 0 / 1 |
 | `0004` | Bedrock Converse API: Route A (local OCR + text models) vs. Route B (multimodal) and multi-provider selection | Planned | Phase 2 |
-| `0005` | Deterministic financial gate (`Decimal`) and human-in-the-loop (`NEEDS_REVIEW`) state machine | Planned | Phase 1 |
+| `0005` | [Deterministic financial gate (`Decimal`) and human-in-the-loop (`NEEDS_REVIEW`) state machine](0005-deterministic-financial-gate-and-state-machine.md) | Accepted | Phase 1 |
 | `0006` | Amazon ECS (Fargate / Fargate Spot) vs. Amazon EKS (Auto Mode + KEDA + Spot) break-even criteria | Planned | Phase 5 |
 | `0007` | Kubernetes workload security: EKS Pod Identity, Kyverno admission guardrails, and NetworkPolicies | Planned | Phase 4 |
-| `0008` | Minimal static UI served by `api` container vs. dedicated frontend stack | Planned | Phase 1 |
+| `0008` | [Minimal static UI served by `api` container vs. dedicated frontend stack](0008-minimal-static-ui-in-api-container.md) | Accepted | Phase 1 |
 
 ## ADR Template (5 Required Sections)
 
