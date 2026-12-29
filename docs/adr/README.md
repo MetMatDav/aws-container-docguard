@@ -12,7 +12,7 @@ Every non-trivial architectural, security, or FinOps decision is recorded here b
 | `0004` | [Bedrock Converse API: Route A (local OCR + text models) vs. Route B (multimodal) and multi-provider selection](0004-bedrock-converse-route-a-vs-route-b.md) | Accepted | Phase 2 |
 | `0005` | [Deterministic financial gate (`Decimal`) and human-in-the-loop (`NEEDS_REVIEW`) state machine](0005-deterministic-financial-gate-and-state-machine.md) | Accepted | Phase 1 |
 | `0006` | Amazon ECS (Fargate / Fargate Spot) vs. Amazon EKS (Auto Mode + KEDA + Spot) break-even criteria | Planned | Phase 5 |
-| `0007` | Kubernetes workload security: EKS Pod Identity, Kyverno admission guardrails, and NetworkPolicies | Planned | Phase 4 |
+| `0007` | [Kubernetes workload security: EKS Pod Identity, Kyverno admission guardrails, and NetworkPolicies](0007-kubernetes-workload-security-pod-identity-kyverno-networkpolicies.md) | Accepted | Phase 4 |
 | `0008` | [Minimal static UI served by `api` container vs. dedicated frontend stack](0008-minimal-static-ui-in-api-container.md) | Accepted | Phase 1 |
 
 ## ADR Template (5 Required Sections)

@@ -14,6 +14,7 @@ import concurrent.futures
 import json
 import mimetypes
 import statistics
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -107,12 +108,77 @@ def review_job(api_url: str, job_id: str, decision: str, notes: str) -> tuple[in
     )
 
 
-def _sample_ecs_and_sqs(
+def _sample_k8s_workers(namespace: str, deployment: str) -> dict[str, int | None]:
+    """Sample Kubernetes worker Deployment replicas, Ready/Pending pods, and Spot nodes."""
+    desired: int | None = None
+    running = 0
+    pending = 0
+    spot_nodes: int | None = None
+
+    dep_proc = subprocess.run(
+        ["kubectl", "-n", namespace, "get", "deployment", deployment, "-o", "json"],
+        capture_output=True,
+        text=True,
+    )
+    if dep_proc.returncode == 0:
+        dep_obj = json.loads(dep_proc.stdout)
+        desired = int(dep_obj.get("spec", {}).get("replicas", 0))
+
+    pod_proc = subprocess.run(
+        [
+            "kubectl",
+            "-n",
+            namespace,
+            "get",
+            "pods",
+            "-l",
+            f"app.kubernetes.io/name={deployment}",
+            "-o",
+            "json",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if pod_proc.returncode == 0:
+        items = json.loads(pod_proc.stdout).get("items", [])
+        for pod in items:
+            phase = pod.get("status", {}).get("phase")
+            if phase == "Running":
+                conditions = pod.get("status", {}).get("conditions") or []
+                is_ready = any(
+                    c.get("type") == "Ready" and c.get("status") == "True" for c in conditions
+                )
+                if is_ready:
+                    running += 1
+                else:
+                    pending += 1
+            elif phase == "Pending":
+                pending += 1
+
+    node_proc = subprocess.run(
+        ["kubectl", "get", "nodes", "-l", "karpenter.sh/nodepool=docguard-spot", "-o", "json"],
+        capture_output=True,
+        text=True,
+    )
+    if node_proc.returncode == 0:
+        spot_nodes = len(json.loads(node_proc.stdout).get("items", []))
+
+    return {
+        "desired_workers": desired,
+        "running_workers": running,
+        "pending_workers": pending,
+        "spot_nodes": spot_nodes,
+    }
+
+
+def _sample_compute_and_sqs(
     *,
     ecs_client: Any | None,
     sqs_client: Any | None,
     cluster: str | None,
     service: str | None,
+    k8s_namespace: str | None,
+    k8s_deployment: str | None,
     queue_url: str | None,
 ) -> dict[str, int | None]:
     snapshot: dict[str, int | None] = {
@@ -129,6 +195,8 @@ def _sample_ecs_and_sqs(
             snapshot["desired_workers"] = int(svc.get("desiredCount", 0))
             snapshot["running_workers"] = int(svc.get("runningCount", 0))
             snapshot["pending_workers"] = int(svc.get("pendingCount", 0))
+    elif k8s_namespace and k8s_deployment:
+        snapshot.update(_sample_k8s_workers(k8s_namespace, k8s_deployment))
     if sqs_client and queue_url:
         attrs = sqs_client.get_queue_attributes(
             QueueUrl=queue_url,
@@ -142,7 +210,9 @@ def _sample_ecs_and_sqs(
     return snapshot
 
 
-def run_smoke(api_url: str, *, poll_timeout_sec: int = 240) -> dict[str, Any]:
+def run_smoke(
+    api_url: str, *, platform: str = "ecs", poll_timeout_sec: int = 300
+) -> dict[str, Any]:
     health_code, health_body = _http_json(f"{api_url.rstrip('/')}/healthz")
     if health_code != 200:
         raise RuntimeError(f"/healthz failed: {health_code} {health_body}")
@@ -197,7 +267,7 @@ def run_smoke(api_url: str, *, poll_timeout_sec: int = 240) -> dict[str, Any]:
         api_url,
         review_target.job_id,
         decision="APPROVED_HUMAN",
-        notes="Phase 3 ECS live smoke review verification",
+        notes=f"{platform.upper()} live smoke review verification",
     )
 
     total_cost = sum((Decimal(s.cost_usd) for s in samples), Decimal("0"))
@@ -236,6 +306,8 @@ def run_burst(
     region: str,
     ecs_cluster: str | None,
     ecs_service: str | None,
+    k8s_namespace: str | None,
+    k8s_deployment: str | None,
     sqs_queue_url: str | None,
     poll_timeout_sec: int = 600,
     wait_scale_to_zero: bool = False,
@@ -247,12 +319,17 @@ def run_burst(
 
     ecs_client = boto3.client("ecs", region_name=region) if ecs_cluster and ecs_service else None
     sqs_client = boto3.client("sqs", region_name=region) if sqs_queue_url else None
+    has_compute_sampler = bool(
+        (ecs_client and ecs_cluster and ecs_service) or (k8s_namespace and k8s_deployment)
+    )
 
-    baseline = _sample_ecs_and_sqs(
+    baseline = _sample_compute_and_sqs(
         ecs_client=ecs_client,
         sqs_client=sqs_client,
         cluster=ecs_cluster,
         service=ecs_service,
+        k8s_namespace=k8s_namespace,
+        k8s_deployment=k8s_deployment,
         queue_url=sqs_queue_url,
     )
 
@@ -280,11 +357,13 @@ def run_burst(
     deadline = t0 + poll_timeout_sec
     while pending and time.monotonic() < deadline:
         elapsed = round(time.monotonic() - t0, 2)
-        snap = _sample_ecs_and_sqs(
+        snap = _sample_compute_and_sqs(
             ecs_client=ecs_client,
             sqs_client=sqs_client,
             cluster=ecs_cluster,
             service=ecs_service,
+            k8s_namespace=k8s_namespace,
+            k8s_deployment=k8s_deployment,
             queue_url=sqs_queue_url,
         )
         running = snap["running_workers"] or 0
@@ -334,15 +413,17 @@ def run_burst(
     p95 = round(e2e_sorted[int(0.95 * (len(e2e_sorted) - 1))], 2) if e2e_sorted else None
 
     scale_to_zero_sec: float | None = None
-    if wait_scale_to_zero and ecs_client and ecs_cluster and ecs_service:
+    if wait_scale_to_zero and has_compute_sampler:
         t_drain_end = time.monotonic()
         zero_deadline = t_drain_end + scale_to_zero_timeout_sec
         while time.monotonic() < zero_deadline:
-            snap = _sample_ecs_and_sqs(
+            snap = _sample_compute_and_sqs(
                 ecs_client=ecs_client,
                 sqs_client=sqs_client,
                 cluster=ecs_cluster,
                 service=ecs_service,
+                k8s_namespace=k8s_namespace,
+                k8s_deployment=k8s_deployment,
                 queue_url=sqs_queue_url,
             )
             timeline.append(
@@ -394,13 +475,15 @@ def main() -> int:
     parser.add_argument("--region", default="us-east-1")
     parser.add_argument("--ecs-cluster", default=None)
     parser.add_argument("--ecs-service", default=None)
+    parser.add_argument("--k8s-namespace", default=None)
+    parser.add_argument("--k8s-deployment", default=None)
     parser.add_argument("--sqs-queue-url", default=None)
     parser.add_argument("--wait-scale-to-zero", action="store_true")
     parser.add_argument("--output", default=None, help="Path to write JSON summary")
     args = parser.parse_args()
 
     if args.mode == "smoke":
-        result = run_smoke(args.api_url)
+        result = run_smoke(args.api_url, platform=args.platform)
     else:
         result = run_burst(
             args.api_url,
@@ -409,6 +492,8 @@ def main() -> int:
             region=args.region,
             ecs_cluster=args.ecs_cluster,
             ecs_service=args.ecs_service,
+            k8s_namespace=args.k8s_namespace,
+            k8s_deployment=args.k8s_deployment,
             sqs_queue_url=args.sqs_queue_url,
             wait_scale_to_zero=args.wait_scale_to_zero,
         )

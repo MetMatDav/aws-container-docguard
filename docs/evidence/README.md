@@ -16,6 +16,10 @@ All figures published in this directory must come from real executions in `us-ea
    - Live `us-east-1` deployment of immutable `v0.3.1` images (`docguard-api`, `docguard-worker`) via Amazon ECR onto Amazon ECS (Fargate On-Demand `api` behind ALB + Fargate Spot `worker` with CloudWatch SQS Step Scaling `0 -> N -> 0` + ephemeral NAT Gateway + free S3/DynamoDB Gateway Endpoints).
    - Captures IAM Access Analyzer 0-finding verification (including live remediation of `DYNAMODB_ATTRIBUTES_WITHOUT_RETURN_VALUES`), live Bedrock smoke test (`$0.002532`, `4/4` accurate + `HTTP 400` malformed rejection + human review), 40-PDF burst load test (`192.3 s` cold scale-out, `59.7 docs/min` active drain, CloudWatch lag overshoot `4 -> 6` after drain, `300.6 s` scale-to-zero), live Spot `SIGTERM` interruption recovery (`8/8` recovered, `0` lost, `0` DLQ), and verified zero-orphan teardown.
 
+4. **[`eks-benchmark.md`](./eks-benchmark.md)** (Phase 4)
+   - Stage 4A local `kind v1.37.0` + Kyverno `v1.20.0` (`$0.00`, migrating to CEL `policies.kyverno.io/v1` `ValidatingPolicy`) followed by live `us-east-1` ephemeral Amazon EKS Auto Mode `1.37` (Standard Support) with EKS Pod Identity (3 least-privilege roles, `0` Access Analyzer findings), custom Spot `NodePool` (`docguard-spot`), KEDA SQS `0 -> 6 -> 0`, and managed ALB.
+   - Captures live Kyverno Failure Mode #5 rejections (`9/9 passed`, `4/4` rigged manifests denied), live Bedrock smoke test (`47.73 s` cold `0 -> 2` Spot vs. `244.0 s` on ECS — **5.1x faster**, `$0.002532`, `4/4` accurate), 40-PDF burst load test (`69.72 s` cold scale-out `0 -> 6`, `105.09 s` total drain vs. `232.55 s` on ECS, zero overshoot, `75.93 s` pod scale-to-zero + `58 s` Spot node consolidation), Spot `SIGTERM` chaos (`8/8` completed, `0` lost, `0` DLQ), and verified zero-orphan 2-step teardown.
+
 ## Planned Evidence Artifacts
 
 1. **`ecs-vs-eks-benchmark.md`** (Phase 5)

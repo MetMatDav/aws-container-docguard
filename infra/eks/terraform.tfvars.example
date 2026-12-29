@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars (gitignored) and replace allowed_ingress_cidrs
+# with your current public IP /32 (for example: ["203.0.113.10/32"]).
+aws_region            = "us-east-1"
+project_prefix        = "docguard"
+environment           = "lab"
+cost_center           = "docguard"
+kubernetes_version    = "1.37"
+allowed_ingress_cidrs = ["203.0.113.10/32"]
