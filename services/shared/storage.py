@@ -266,20 +266,23 @@ class DynamoJobStore:
             values[":error_message"] = error_message
 
         try:
-            resp = self._table.update_item(
+            self._table.update_item(
                 Key={"job_id": job_id},
                 UpdateExpression="SET " + ", ".join(set_parts),
                 ExpressionAttributeNames={"#s": "status"},
                 ExpressionAttributeValues=values,
                 ConditionExpression=Attr("status").eq(JobStatus.PROCESSING.value),
-                ReturnValues="ALL_NEW",
+                ReturnValues="NONE",
             )
         except self._table.meta.client.exceptions.ConditionalCheckFailedException as exc:
             raise JobConflictError(
                 f"Job {job_id} is not in PROCESSING state; refusing worker overwrite"
             ) from exc
 
-        return JobRecord.model_validate(resp["Attributes"])
+        updated = self.get_job(job_id)
+        if updated is None:
+            raise JobNotFoundError(f"Job {job_id} disappeared after worker update")
+        return updated
 
     def record_human_review(
         self,

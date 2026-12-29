@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from dataclasses import dataclass
 from decimal import Decimal
@@ -182,11 +183,25 @@ _TOTAL_RE = re.compile(r"\bTotal\s*[:\-]\s*\$?\s*([0-9]+(?:\.[0-9]+)?)", re.I)
 _CURRENCY_RE = re.compile(r"\bCurrency\s*[:\-]\s*([A-Za-z]{3})", re.I)
 
 
+class ShutdownInterruptedError(Exception):
+    """Raised when a graceful Spot SIGTERM interrupts an in-flight simulated call."""
+
+
 class StubModelClient:
     """Zero-cost deterministic stub client for local dev and compute load benchmarks."""
 
-    def __init__(self, model_id: str = "stub-local-v1") -> None:
+    def __init__(
+        self,
+        model_id: str = "stub-local-v1",
+        *,
+        simulated_latency_ms: int = 0,
+        shutdown_event: threading.Event | None = None,
+    ) -> None:
+        if simulated_latency_ms < 0:
+            raise ValueError("simulated_latency_ms must be >= 0")
         self._model_id = model_id
+        self._simulated_latency_ms = simulated_latency_ms
+        self._shutdown_event = shutdown_event
 
     def extract_invoice(
         self,
@@ -198,6 +213,16 @@ class StubModelClient:
     ) -> ModelCallResult:
         del pdf_bytes, page_pngs
         t0 = time.perf_counter()
+
+        if self._simulated_latency_ms > 0:
+            wait_sec = self._simulated_latency_ms / 1000.0
+            if self._shutdown_event is not None:
+                if self._shutdown_event.wait(timeout=wait_sec):
+                    raise ShutdownInterruptedError(
+                        "Worker shutdown requested during simulated inference latency"
+                    )
+            else:
+                time.sleep(wait_sec)
 
         inv_match = _INV_RE.search(extracted_text)
         vendor_match = _VENDOR_RE.search(extracted_text)

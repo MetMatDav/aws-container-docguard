@@ -12,7 +12,7 @@ Containerized document-processing and invoice-auditing pipeline on AWS (`us-east
 
 ## Repository Status
 
-**Current phase:** Foundation & approved design (Phase 0 ready to start).
+**Current phase:** Phase 3 complete (Amazon ECR + Amazon ECS Fargate / Fargate Spot live benchmark & zero-orphan teardown); ready for Phase 4 (`kind` -> Amazon EKS Auto Mode + KEDA + Kyverno).
 
 ## Documentation
 

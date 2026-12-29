@@ -253,3 +253,43 @@ def test_bedrock_converse_client_always_sets_explicit_max_tokens_for_all_routes(
     assert "text" in captured_calls[0]["messages"][0]["content"][0]
     assert "document" in captured_calls[1]["messages"][0]["content"][0]
     assert "image" in captured_calls[2]["messages"][0]["content"][0]
+
+
+def test_stub_client_simulated_latency_is_interruptible_by_sigterm() -> None:
+    """Verify STUB_LATENCY_MS allows realistic load tests without blocking Spot SIGTERM."""
+    store, blobs, queue = InMemoryJobStore(), InMemoryBlobStore(), InMemoryJobQueue()
+    pdf = _make_text_invoice_pdf(
+        [
+            "Invoice Number: INV-LAT-1",
+            "Vendor: Acme",
+            "Subtotal: 10.00",
+            "Tax: 1.00",
+            "Total: 11.00",
+        ]
+    )
+    msg = _enqueue_job(store, blobs, queue, pdf, job_id="job-lat")
+
+    shutdown_event = threading.Event()
+    client = StubModelClient(simulated_latency_ms=5000, shutdown_event=shutdown_event)
+
+    # Trigger shutdown shortly after the simulated wait starts.
+    timer = threading.Timer(0.05, shutdown_event.set)
+    timer.start()
+    try:
+        result = process_sqs_message(
+            msg,
+            store=store,
+            blobs=blobs,
+            queue=queue,
+            model_client=client,
+            route=ExtractionRoute.ROUTE_B_PDF,
+            shutdown_event=shutdown_event,
+        )
+    finally:
+        timer.cancel()
+
+    assert result is None
+    job = store.get_job("job-lat")
+    assert job is not None
+    assert job.status == JobStatus.QUEUED
+    assert len(queue.messages) == 1

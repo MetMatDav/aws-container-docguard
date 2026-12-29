@@ -1,0 +1,11 @@
+# Copy to terraform.tfvars (gitignored) and replace allowed_ingress_cidrs
+# with your current public IP /32 (for example: ["203.0.113.10/32"]).
+aws_region            = "us-east-1"
+project_prefix        = "docguard"
+environment           = "lab"
+cost_center           = "docguard"
+image_tag             = "v0.3.0-example"
+allowed_ingress_cidrs = ["203.0.113.10/32"]
+bedrock_mode          = "bedrock"
+docguard_route        = "route_b_pdf"
+stub_latency_ms       = 0

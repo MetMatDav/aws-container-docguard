@@ -25,6 +25,7 @@ from services.worker.bedrock_client import (
     DEFAULT_MAX_TOKENS,
     BedrockConverseClient,
     InvoiceModelClient,
+    ShutdownInterruptedError,
     StubModelClient,
 )
 from services.worker.pdf_extract import extract_text_local, render_pdf_pages_to_png
@@ -156,6 +157,12 @@ def process_sqs_message(
         )
         return updated.status
 
+    except ShutdownInterruptedError:
+        logger.warning(
+            "Shutdown interrupted in-flight inference for job %s; releasing to QUEUED", job_id
+        )
+        store.release_to_queued(job_id)
+        return None
     except JobConflictError:
         logger.warning("State conflict updating job %s; leaving without overwrite", job_id)
         return None
@@ -176,13 +183,22 @@ def process_sqs_message(
         return None
 
 
-def build_model_client_from_env() -> tuple[InvoiceModelClient, ExtractionRoute]:
+def build_model_client_from_env(
+    shutdown_event: threading.Event | None = None,
+) -> tuple[InvoiceModelClient, ExtractionRoute]:
     mode = os.environ.get("BEDROCK_MODE", "stub").strip().lower()
     route_raw = os.environ.get("DOCGUARD_ROUTE", ExtractionRoute.ROUTE_B_PDF.value).strip().lower()
     route = ExtractionRoute(route_raw)
 
     if mode == "stub":
-        return StubModelClient(), route
+        stub_latency_ms = int(os.environ.get("STUB_LATENCY_MS", "0"))
+        return (
+            StubModelClient(
+                simulated_latency_ms=stub_latency_ms,
+                shutdown_event=shutdown_event,
+            ),
+            route,
+        )
     if mode == "bedrock":
         model_id = os.environ.get("BEDROCK_MODEL_ID", DEFAULT_BEDROCK_MODEL_ID)
         region = os.environ.get("AWS_REGION", "us-east-1")
@@ -238,7 +254,7 @@ def main() -> int:
 
     settings = RuntimeSettings.from_env()
     store, blobs, queue = build_aws_backends(settings)
-    model_client, route = build_model_client_from_env()
+    model_client, route = build_model_client_from_env(shutdown_event=shutdown_event)
     poll_wait = int(os.environ.get("SQS_WAIT_SECONDS", "10"))
 
     run_worker_loop(

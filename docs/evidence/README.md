@@ -12,6 +12,10 @@ All figures published in this directory must come from real executions in `us-ea
    - Live `us-east-1` 350-call benchmark (`$0.016673` pilot + `$0.289108` full run = `~$0.31 USD`, `0` API errors, `0` parse errors) inside `docguard-worker:local` across all 10 configurations (3 Route A + 3 Route B `pdf-native` + 4 Route B `pdf-as-png`) on the blind-generated 37-PDF dataset (`seed=42`, including 2 malformed PDFs rejected locally with HTTP 400 at `$0.00`).
    - Proves Route B multimodal prompt-injection resilience (`0/10` fooled across all 7 multimodal configs vs. `1/10–4/10` fooled in Route A, including math-laundering bypass on `prompt_injection_02`), benchmarks FinOps against Amazon Textract (`$1.50` / `$10.00` per 1k pages), documents post-benchmark validator hardening (`7/7` digital injections caught), and backs `ADR-0004` (`us.amazon.nova-2-lite-v1:0` on `route_b_pdf` at `$0.66/1k docs`).
 
+3. **[`ecs-benchmark.md`](./ecs-benchmark.md)** (Phase 3)
+   - Live `us-east-1` deployment of immutable `v0.3.1` images (`docguard-api`, `docguard-worker`) via Amazon ECR onto Amazon ECS (Fargate On-Demand `api` behind ALB + Fargate Spot `worker` with CloudWatch SQS Step Scaling `0 -> N -> 0` + ephemeral NAT Gateway + free S3/DynamoDB Gateway Endpoints).
+   - Captures IAM Access Analyzer 0-finding verification (including live remediation of `DYNAMODB_ATTRIBUTES_WITHOUT_RETURN_VALUES`), live Bedrock smoke test (`$0.002532`, `4/4` accurate + `HTTP 400` malformed rejection + human review), 40-PDF burst load test (`192.3 s` cold scale-out, `59.7 docs/min` active drain, CloudWatch lag overshoot `4 -> 6` after drain, `300.6 s` scale-to-zero), live Spot `SIGTERM` interruption recovery (`8/8` recovered, `0` lost, `0` DLQ), and verified zero-orphan teardown.
+
 ## Planned Evidence Artifacts
 
 1. **`ecs-vs-eks-benchmark.md`** (Phase 5)

@@ -63,3 +63,36 @@ variable "budget_alert_emails" {
     error_message = "Provide at least one alert email via terraform.tfvars (gitignored) or TF_VAR_budget_alert_emails."
   }
 }
+
+variable "vpc_cidr" {
+  description = "CIDR block for the shared 2-AZ lab VPC."
+  type        = string
+  default     = "10.42.0.0/16"
+
+  validation {
+    condition     = can(cidrhost(var.vpc_cidr, 0))
+    error_message = "vpc_cidr must be a valid IPv4 CIDR block."
+  }
+}
+
+variable "s3_expiration_days" {
+  description = "Number of days before uploaded lab PDFs expire automatically from S3."
+  type        = number
+  default     = 7
+
+  validation {
+    condition     = var.s3_expiration_days >= 1 && var.s3_expiration_days <= 30
+    error_message = "s3_expiration_days must be between 1 and 30 days for lab FinOps hygiene."
+  }
+}
+
+variable "sqs_visibility_timeout_seconds" {
+  description = "SQS visibility timeout in seconds (must exceed worker stopTimeout + p95 inference latency)."
+  type        = number
+  default     = 90
+
+  validation {
+    condition     = var.sqs_visibility_timeout_seconds >= 60 && var.sqs_visibility_timeout_seconds <= 300
+    error_message = "sqs_visibility_timeout_seconds must be between 60 and 300 seconds."
+  }
+}
