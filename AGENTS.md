@@ -42,6 +42,7 @@ Read only the file needed for the current task to avoid burning tokens. **Never 
 | Measured Bedrock & ECS-vs-EKS benchmark evidence | `docs/evidence/README.md` |
 | Approved design spec *(read on demand only)* | `docs/superpowers/specs/2026-12-24-aws-container-docguard-design.md` |
 | Phased implementation roadmap *(read on demand only)* | `docs/superpowers/plans/2026-12-24-master-roadmap.md` |
+| Phase 4 handoff & readiness brief *(read when starting Phase 4)* | `docs/superpowers/plans/2026-12-28-phase-4-eks-handoff.md` |
 
 ## Planned code layout
 
