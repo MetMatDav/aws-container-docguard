@@ -1,6 +1,6 @@
 # Measured Evidence and Benchmarks
 
-All figures published in this directory must come from real executions in `us-east-1` (never extrapolated guesses presented as measurements).
+All figures published in this directory come from real executions in `us-east-1` or verified AWS Price List / EC2 Spot API queries (never extrapolated guesses presented as measurements).
 
 ## Published Evidence Artifacts
 
@@ -20,12 +20,8 @@ All figures published in this directory must come from real executions in `us-ea
    - Stage 4A local `kind v1.37.0` + Kyverno `v1.20.0` (`$0.00`, migrating to CEL `policies.kyverno.io/v1` `ValidatingPolicy`) followed by live `us-east-1` ephemeral Amazon EKS Auto Mode `1.37` (Standard Support) with EKS Pod Identity (3 least-privilege roles, `0` Access Analyzer findings), custom Spot `NodePool` (`docguard-spot`), KEDA SQS `0 -> 6 -> 0`, and managed ALB.
    - Captures live Kyverno Failure Mode #5 rejections (`9/9 passed`, `4/4` rigged manifests denied), live Bedrock smoke test (`47.73 s` cold `0 -> 2` Spot vs. `244.0 s` on ECS — **5.1x faster**, `$0.002532`, `4/4` accurate), 40-PDF burst load test (`69.72 s` cold scale-out `0 -> 6`, `105.09 s` total drain vs. `232.55 s` on ECS, zero overshoot, `75.93 s` pod scale-to-zero + `58 s` Spot node consolidation), Spot `SIGTERM` chaos (`8/8` completed, `0` lost, `0` DLQ), and verified zero-orphan 2-step teardown.
 
-## Planned Evidence Artifacts
+5. **[`ecs-vs-eks-benchmark.md`](./ecs-vs-eks-benchmark.md)** (Phase 5)
+   - Complete side-by-side synthesis of Amazon ECS (Fargate / Fargate Spot) vs. Amazon EKS (Auto Mode + KEDA + Spot) using identical `v0.3.1` ECR images, verified `us-east-1` AWS Price List API / EC2 Spot rates (`2026-12-29`), monthly volume cost curves, an honest mathematical proof of why a single I/O-bound Bedrock workload never breaks even on pure compute dollars (`$0.66/1k` AI vs. `$0.008/1k` worker compute + `12%` Auto Mode fee on Spot), the 4 real promotion triggers for EKS Auto Mode, and why **EKS on Fargate** was excluded. Backs [`ADR-0006`](../adr/0006-ecs-vs-eks-break-even-criteria.md).
 
-1. **`ecs-vs-eks-benchmark.md`** (Phase 5)
-   - Identical ECR images (`api` + `worker`) and identical load-test burst profile against SQS (`doc-jobs`) in `us-east-1`.
-   - Compares **Amazon ECS (Fargate On-Demand `api` + Fargate Spot `worker`)** vs. **Amazon EKS (Auto Mode On-Demand `api` + Spot `worker` + KEDA)**.
-   - Metrics: fixed baseline cost, variable compute cost per 1,000 docs, scale-out latency from queue burst, Spot interruption recovery (zero lost jobs via SQS), and monthly volume break-even point.
-
-2. **`security-and-guardrails-evidence.md`** (Phase 4 & 5)
-   - Results of `trivy` container scans, adversarial PDF/injection tests, Hypothesis property-based tests, and Kyverno admission rejections on rigged Kubernetes manifests.
+6. **[`security-and-guardrails-evidence.md`](./security-and-guardrails-evidence.md)** (Phase 5)
+   - Consolidated 6-layer defense-in-depth audit across container supply chain (Trivy `0` fixed HIGH/CRITICAL vs. ECR Basic scan), IAM Access Analyzer (`0` findings across all ECS & EKS policies + Phase 3 DynamoDB remediation), adversarial PDF & EN/ES prompt-injection suites, Hypothesis `Decimal` & state-machine property tests, live Kyverno `v1.20` CEL Failure Mode #5 rejections (`kind` + EKS), public-repo hygiene checks, and explicit disclosure of known gaps (including the unverified live `NetworkPolicy` packet-drop probe).

@@ -43,7 +43,7 @@ Read only the file needed for the current task to avoid burning tokens. **Never 
 | Approved design spec *(read on demand only)* | `docs/superpowers/specs/2026-12-24-aws-container-docguard-design.md` |
 | Phased implementation roadmap *(read on demand only)* | `docs/superpowers/plans/2026-12-24-master-roadmap.md` |
 | Phase 4 handoff & readiness brief *(completed)* | `docs/superpowers/plans/2026-12-28-phase-4-eks-handoff.md` |
-| Phase 5 handoff & readiness brief *(read when starting Phase 5)* | `docs/superpowers/plans/2026-12-29-phase-5-handoff.md` |
+| Phase 5 handoff & readiness brief *(completed)* | `docs/superpowers/plans/2026-12-29-phase-5-handoff.md` |
 
 ## Planned code layout
 

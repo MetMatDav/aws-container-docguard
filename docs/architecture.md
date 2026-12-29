@@ -33,17 +33,16 @@ The exact same container images are built once (multi-stage, non-root `UID 10001
   - Exposes job status, extracted payload, token/USD cost telemetry, and human review endpoint (`POST /jobs/{id}/review`).
 - **`worker` (Python + native Linux binaries `pymupdf` & `tesseract`):**
   - Long-polls SQS (`doc-jobs`) and handles graceful `SIGTERM` shutdown for Spot interruptions.
-  - Supports two documented extraction paths (to be benchmarked and recorded in an ADR):
+  - Supports two documented extraction paths (benchmarked in [`docs/evidence/bedrock-model-comparison.md`](evidence/bedrock-model-comparison.md) and locked in [`ADR-0004`](adr/0004-bedrock-converse-route-a-vs-route-b.md)):
     - **Route A (Local extraction + text-only models):** Extracts native text via `pymupdf` or OCR via `tesseract` inside the container ($0 extraction cost) and sends text to low-cost text models via Bedrock Converse API (e.g., Nova Micro, DeepSeek, Qwen3).
-    - **Route B (Direct multimodal):** Sends document/image directly via Bedrock Converse API to multimodal models (e.g., Nova Lite, Claude Haiku) without local OCR.
-  - After benchmarking, the best quality/cost model becomes the default `worker` configuration.
+    - **Route B (Direct multimodal — selected default):** Sends document/image directly via Bedrock Converse API to multimodal models (`us.amazon.nova-2-lite-v1:0` on `route_b_pdf` at `$0.66/1k docs` and `0/10` injections fooled) without local OCR.
   - Runs a **deterministic post-model validator** (`Decimal` arithmetic, Pydantic schema, `subtotal + tax == total`, anomaly and prompt-injection checks).
 
 ### 2. Shared Data & Messaging Layer (`infra/shared`)
 - **Amazon ECR:** Private repositories (`api`, `worker`) with scan-on-push and lifecycle policies (purge untagged after 1 day; keep last 5 tagged images).
 - **Amazon S3:** Private bucket with SSE-S3 and 7-day object expiration lifecycle rule.
 - **Amazon SQS + DLQ:** Decouples HTTP ingestion from heavy document processing, drives queue-depth autoscaling (ECS Auto Scaling / EKS KEDA), and provides fault tolerance during Spot interruptions.
-- **Amazon DynamoDB:** Stores job state machine, model telemetry, validation findings, and audit trail. Selected over Aurora PostgreSQL (no permanent Always Free tier; 10-15 min provisioning overhead in ephemeral labs) and Aurora DSQL (key-value access pattern needs no SQL/drivers); see planned `ADR-0003`.
+- **Amazon DynamoDB:** Stores job state machine, model telemetry, validation findings, and audit trail. Selected over Aurora PostgreSQL (no permanent Always Free tier; 10-15 min provisioning overhead in ephemeral labs) and Aurora DSQL (key-value access pattern needs no SQL/drivers); see [`ADR-0003`](adr/0003-dynamodb-over-aurora-postgresql-and-dsql.md).
 
 ### 3. Two AWS Compute Targets (Fair Benchmark)
 Local environments (`Docker Compose` and `kind`) are **$0 learning/dev sandboxes** and are NOT part of the AWS cost benchmark. The AWS benchmark compares two container orchestration models running identical ECR images:
