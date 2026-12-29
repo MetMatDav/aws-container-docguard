@@ -178,7 +178,7 @@ def process_sqs_message(
 
 def build_model_client_from_env() -> tuple[InvoiceModelClient, ExtractionRoute]:
     mode = os.environ.get("BEDROCK_MODE", "stub").strip().lower()
-    route_raw = os.environ.get("DOCGUARD_ROUTE", ExtractionRoute.ROUTE_A_OCR.value).strip().lower()
+    route_raw = os.environ.get("DOCGUARD_ROUTE", ExtractionRoute.ROUTE_B_PDF.value).strip().lower()
     route = ExtractionRoute(route_raw)
 
     if mode == "stub":

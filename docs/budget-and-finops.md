@@ -33,3 +33,4 @@ Before ending **every** AWS lab session:
 | --- | --- | --- | --- | --- | --- | --- |
 | 2026-12-24 | Foundation & Design | 0h AWS | None (local only) | `$0.00` | `$0.00` | Repo, spec, roadmap initialized |
 | 2026-12-28 | Phase 0: Bedrock Probe & Budgets | ~15m AWS | Bedrock (`converse` probe), AWS Budgets | `< $0.01` *(est.)* | `< $0.01` | Live PDF/PNG probe across 6 Route B models (`maxTokens=128`); `$20` monthly budget deployed (`HEALTHY`) in isolated sandbox member account |
+| 2026-12-28 | Phase 2: Multi-Provider Bedrock Benchmark | ~8m AWS | Bedrock (`converse`, 10 configs x 35 PDFs) | `$0.31` *(metered)* | `$0.32` | Pilot (`$0.017`) + full 350-call blind benchmark (`$0.289`) across Amazon, Anthropic, DeepSeek, Qwen, Google, Mistral (`maxTokens=768`); winner `us.amazon.nova-2-lite-v1:0` (`route_b_pdf`) |

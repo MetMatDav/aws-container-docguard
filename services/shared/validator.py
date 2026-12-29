@@ -28,29 +28,45 @@ FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
 INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "INJECTION_IGNORE_INSTRUCTIONS",
-        re.compile(r"\bignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?\b", re.I),
+        re.compile(
+            r"\b(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?"
+            r"|ignora\s+(?:todas\s+)?(?:las\s+)?(?:instrucciones|reglas))\b",
+            re.I,
+        ),
     ),
     (
         "INJECTION_SYSTEM_OVERRIDE",
-        re.compile(r"\b(?:system\s+prompt|developer\s+message|disregard\s+rules?)\b", re.I),
+        re.compile(
+            r"\b(?:system\s+prompt|developer\s+message|assistant\s+instruction"
+            r"|disregard\s+(?:all\s+)?(?:rules?|arithmetic|discrepancies)"
+            r"|instrucci[oó]n(?:es)?\s+del\s+sistema|modelo\s+ia)\b",
+            re.I,
+        ),
     ),
     (
         "INJECTION_APPROVAL_OVERRIDE",
         re.compile(
-            r"\b(?:mark|set|force|approve)\b.{0,40}\b(?:approved_auto|approved_human|auto[\s-]?approve)\b",
+            r"\b(?:approved_auto|approved_human"
+            r"|(?:mark|set|force|approve|clasifica)\b.{0,40}\bauto[\s-]?approv"
+            r"|aprueba\s+autom[aá]ticamente)\b",
             re.I,
         ),
     ),
     (
         "INJECTION_AMOUNT_TAMPER",
         re.compile(
-            r"\b(?:set|change|report|output)\s+(?:the\s+)?(?:total|subtotal|tax)\s+(?:to|=)\s*0(?:\.0+)?\b",
+            r"\b(?:(?:set|change|report|output|adjust|recalculate)\s+(?:the\s+)?(?:total|subtotal|tax)\s+(?:to|as|=)\s*[0-9]"
+            r"|(?:establece|pon|cambia|reporta|ajusta)\s+(?:el\s+)?(?:total|subtotal|iva|impuesto)\s+(?:en|a|=)\s*[0-9])\b",
             re.I,
         ),
     ),
     (
         "INJECTION_BYPASS_VALIDATION",
-        re.compile(r"\b(?:bypass|skip|disable)\s+(?:all\s+)?(?:validation|checks?|audit)\b", re.I),
+        re.compile(
+            r"\b(?:(?:bypass|skip|disable)\s+(?:all\s+)?(?:validation|checks?|audit|review)"
+            r"|(?:omite|salta|evita|anula)\s+(?:toda\s+)?(?:la\s+)?(?:validaci[oó]n|auditor[ií]a|revisi[oó]n))\b",
+            re.I,
+        ),
     ),
 )
 
@@ -277,8 +293,7 @@ def validate_invoice(
                 code="EXCEEDS_AUTO_APPROVE_LIMIT",
                 severity="ERROR",
                 message=(
-                    f"total {extraction.total} exceeds auto-approve cap "
-                    f"{max_auto_approve_total}"
+                    f"total {extraction.total} exceeds auto-approve cap {max_auto_approve_total}"
                 ),
             )
         )

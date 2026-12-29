@@ -80,7 +80,10 @@ def test_no_personal_emails_in_tracked_files() -> None:
             continue
         for match in EMAIL_RE.finditer(text):
             email, domain = match.group(1), match.group(2).lower()
-            if domain not in SAFE_EMAIL_DOMAINS:
+            is_safe = domain in SAFE_EMAIL_DOMAINS or domain.endswith(
+                (".example.com", ".example.org", ".example.net")
+            )
+            if not is_safe:
                 rel = path.relative_to(REPO_ROOT)
                 violations.append(f"{rel}: non-placeholder email {email}")
     assert not violations, "\n".join(violations)

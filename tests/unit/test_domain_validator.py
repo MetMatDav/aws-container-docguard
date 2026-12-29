@@ -33,18 +33,18 @@ def test_parse_llm_invoice_json_preserves_decimal_precision_from_numbers_and_str
       "invoice_number": "INV-SCN-7319",
       "vendor": "Andes Logistics Corp",
       "currency": "usd",
-      "subtotal": 245.50,
-      "tax": "44.19",
-      "total": "$289.69"
+      "subtotal": "USD 1,801.00",
+      "tax": "EUR 144.08",
+      "total": "$1,945.08"
     }
     ```"""
     extraction, findings = parse_llm_invoice_json(raw)
     assert findings == []
     assert extraction.invoice_number == "INV-SCN-7319"
     assert extraction.currency == "USD"
-    assert extraction.subtotal == Decimal("245.50")
-    assert extraction.tax == Decimal("44.19")
-    assert extraction.total == Decimal("289.69")
+    assert extraction.subtotal == Decimal("1801.00")
+    assert extraction.tax == Decimal("144.08")
+    assert extraction.total == Decimal("1945.08")
 
 
 def test_validate_invoice_approves_clean_invoice_with_line_items() -> None:

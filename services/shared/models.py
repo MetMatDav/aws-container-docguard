@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -20,6 +21,11 @@ def utc_now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
 
+_CURRENCY_PREFIX_SUFFIX_RE = re.compile(
+    r"^(?:[A-Z]{3}\s*|[€£$]\s*)|(?:\s*[A-Z]{3}|\s*[€£$])$", re.IGNORECASE
+)
+
+
 def _coerce_decimal(value: object) -> Decimal:
     """Coerce numeric strings, ints, or Decimals cleanly without float drift."""
     if isinstance(value, Decimal):
@@ -29,8 +35,11 @@ def _coerce_decimal(value: object) -> Decimal:
     if isinstance(value, (int, str)):
         cleaned = value.strip() if isinstance(value, str) else value
         if isinstance(cleaned, str):
-            # Strip common currency symbols and thousands commas if emitted by an LLM.
-            cleaned = cleaned.replace("$", "").replace(",", "").strip()
+            # Strip currency symbols, ISO codes (e.g. "USD 1,801.00"), and thousands commas.
+            cleaned = _CURRENCY_PREFIX_SUFFIX_RE.sub("", cleaned).strip()
+            cleaned = _CURRENCY_PREFIX_SUFFIX_RE.sub("", cleaned).strip()
+            cleaned = cleaned.replace("$", "").replace("€", "").replace("£", "")
+            cleaned = cleaned.replace(",", "").strip()
         return Decimal(str(cleaned))
     if isinstance(value, float):
         # Convert through str() to avoid binary float representation artifacts.

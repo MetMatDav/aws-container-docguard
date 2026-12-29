@@ -39,7 +39,7 @@ def extract_text_local(
 
             pixmap = page.get_pixmap(dpi=ocr_dpi)
             img = Image.open(io.BytesIO(pixmap.tobytes("png")))
-            ocr_text = pytesseract.image_to_string(img).strip()
+            ocr_text = pytesseract.image_to_string(img, lang="eng+spa").strip()
             used_ocr = True
             chunks.append(ocr_text)
 
