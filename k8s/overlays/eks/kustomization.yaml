@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  - ingress.yaml
+  - keda-scaledobject.yaml
+images:
+  - name: docguard-api
+    newName: 123456789012.dkr.ecr.us-east-1.amazonaws.com/docguard-lab-api
+    newTag: v0.3.1
+  - name: docguard-worker
+    newName: 123456789012.dkr.ecr.us-east-1.amazonaws.com/docguard-lab-worker
+    newTag: v0.3.1
+patches:
+  - path: configmap-patch.yaml
+  - path: workloads-patch.yaml

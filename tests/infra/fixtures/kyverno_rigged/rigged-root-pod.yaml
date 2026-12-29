@@ -1,0 +1,28 @@
+# Failure Mode #5 fixture: violates require-non-root-and-readonly-fs
+# Deliberately placed in "default" namespace (no PSS restricted) to prove
+# Kyverno ClusterPolicy blocks root/writable-rootfs cluster-wide.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: rigged-root-pod
+  namespace: default
+  labels:
+    cost-center: docguard
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: false
+    runAsUser: 0
+  containers:
+    - name: bad
+      image: docguard-api:v0.3.1
+      securityContext:
+        readOnlyRootFilesystem: false
+        allowPrivilegeEscalation: true
+      resources:
+        requests:
+          cpu: "100m"
+          memory: "128Mi"
+        limits:
+          cpu: "100m"
+          memory: "128Mi"

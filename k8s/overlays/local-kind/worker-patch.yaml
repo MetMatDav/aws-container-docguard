@@ -1,0 +1,7 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: docguard-worker
+  namespace: docguard
+spec:
+  replicas: 1

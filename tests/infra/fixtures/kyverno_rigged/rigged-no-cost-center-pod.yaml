@@ -1,0 +1,31 @@
+# Failure Mode #5 fixture: violates require-cost-center-label
+apiVersion: v1
+kind: Pod
+metadata:
+  name: rigged-no-cost-center-pod
+  namespace: docguard
+  labels:
+    app.kubernetes.io/name: rigged
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: bad
+      image: docguard-api:v0.3.1
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+      resources:
+        requests:
+          cpu: "100m"
+          memory: "128Mi"
+        limits:
+          cpu: "100m"
+          memory: "128Mi"

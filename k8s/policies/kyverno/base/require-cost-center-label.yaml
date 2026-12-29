@@ -1,0 +1,51 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-cost-center-label
+  annotations:
+    policies.kyverno.io/title: Require cost-center FinOps Label
+    policies.kyverno.io/category: FinOps Governance
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      Every application workload must carry the cost-center label for chargeback
+      and budget attribution.
+spec:
+  failurePolicy: Fail
+  validationActions:
+    - Deny
+  autogen:
+    podControllers:
+      controllers:
+        - deployments
+        - statefulsets
+        - daemonsets
+        - jobs
+        - cronjobs
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - kube-public
+            - kube-node-lease
+            - kyverno
+            - keda
+    resourceRules:
+      - apiGroups:
+          - ""
+        apiVersions:
+          - v1
+        operations:
+          - CREATE
+          - UPDATE
+        resources:
+          - pods
+  validations:
+    - expression: >-
+        has(object.metadata.labels) &&
+        ('cost-center' in object.metadata.labels) &&
+        size(object.metadata.labels['cost-center']) > 0
+      message: >-
+        Workloads must include a non-empty metadata.labels.cost-center FinOps label.

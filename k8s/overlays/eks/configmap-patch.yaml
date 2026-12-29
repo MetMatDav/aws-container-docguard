@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: docguard-config
+  namespace: docguard
+data:
+  DOCGUARD_S3_BUCKET: "docguard-lab-uploads-123456789012"
+  DOCGUARD_SQS_QUEUE_URL: "https://sqs.us-east-1.amazonaws.com/123456789012/docguard-lab-jobs"
+  DOCGUARD_DDB_TABLE: "docguard-lab-jobs"
+  BEDROCK_MODE: "bedrock"
+  BEDROCK_MODEL_ID: "us.amazon.nova-2-lite-v1:0"
+  BEDROCK_MAX_TOKENS: "512"
+  DOCGUARD_ROUTE: "route_b_pdf"
+  STUB_LATENCY_MS: "0"
+  SQS_WAIT_SECONDS: "10"

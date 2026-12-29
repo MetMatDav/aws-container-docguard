@@ -1,0 +1,29 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: docguard-api
+  namespace: docguard
+spec:
+  template:
+    spec:
+      nodeSelector:
+        kubernetes.io/arch: amd64
+        karpenter.sh/capacity-type: on-demand
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: docguard-worker
+  namespace: docguard
+spec:
+  replicas: 0
+  template:
+    spec:
+      nodeSelector:
+        kubernetes.io/arch: amd64
+        karpenter.sh/capacity-type: spot
+      tolerations:
+        - key: docguard.io/workload
+          operator: Equal
+          value: spot-worker
+          effect: NoSchedule

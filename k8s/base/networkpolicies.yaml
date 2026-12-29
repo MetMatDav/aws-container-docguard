@@ -1,0 +1,36 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: docguard-worker-deny-ingress
+  namespace: docguard
+  labels:
+    app.kubernetes.io/name: docguard-worker
+    app.kubernetes.io/part-of: docguard
+    cost-center: docguard
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: docguard-worker
+  policyTypes:
+    - Ingress
+  ingress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: docguard-api-allow-http-only
+  namespace: docguard
+  labels:
+    app.kubernetes.io/name: docguard-api
+    app.kubernetes.io/part-of: docguard
+    cost-center: docguard
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: docguard-api
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8000

@@ -1,0 +1,51 @@
+apiVersion: eks.amazonaws.com/v1
+kind: IngressClassParams
+metadata:
+  name: docguard-auto-alb
+  labels:
+    app.kubernetes.io/part-of: docguard
+    cost-center: docguard
+spec:
+  scheme: internet-facing
+  ipAddressType: ipv4
+---
+apiVersion: networking.k8s.io/v1
+kind: IngressClass
+metadata:
+  name: docguard-auto-alb
+  labels:
+    app.kubernetes.io/part-of: docguard
+    cost-center: docguard
+spec:
+  controller: eks.amazonaws.com/alb
+  parameters:
+    apiGroup: eks.amazonaws.com
+    kind: IngressClassParams
+    name: docguard-auto-alb
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: docguard-api
+  namespace: docguard
+  labels:
+    app.kubernetes.io/name: docguard-api
+    app.kubernetes.io/part-of: docguard
+    cost-center: docguard
+  annotations:
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/healthcheck-path: /healthz
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}]'
+    alb.ingress.kubernetes.io/inbound-cidrs: "203.0.113.10/32"
+spec:
+  ingressClassName: docguard-auto-alb
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: docguard-api
+                port:
+                  number: 80

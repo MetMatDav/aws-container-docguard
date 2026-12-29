@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: docguard-api
+  namespace: docguard
+  labels:
+    app.kubernetes.io/name: docguard-api
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: docguard
+    cost-center: docguard
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: docguard-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP

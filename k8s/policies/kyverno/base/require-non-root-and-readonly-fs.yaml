@@ -1,0 +1,62 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-non-root-and-readonly-fs
+  annotations:
+    policies.kyverno.io/title: Require Non-Root User and Read-Only Root Filesystem
+    policies.kyverno.io/category: Pod Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Blocks pods that run as root, permit privilege escalation, or mount a
+      writable root filesystem. Mirrors DocGuard container hardening across
+      local kind and Amazon EKS.
+spec:
+  failurePolicy: Fail
+  validationActions:
+    - Deny
+  autogen:
+    podControllers:
+      controllers:
+        - deployments
+        - statefulsets
+        - daemonsets
+        - jobs
+        - cronjobs
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - kube-public
+            - kube-node-lease
+            - kyverno
+            - keda
+    resourceRules:
+      - apiGroups:
+          - ""
+        apiVersions:
+          - v1
+        operations:
+          - CREATE
+          - UPDATE
+        resources:
+          - pods
+  validations:
+    - expression: >-
+        has(object.spec.securityContext) &&
+        object.spec.securityContext.?runAsNonRoot.orValue(false) == true &&
+        object.spec.securityContext.?runAsUser.orValue(0) > 0
+      message: >-
+        Pods must set spec.securityContext.runAsNonRoot=true and a non-zero
+        spec.securityContext.runAsUser.
+    - expression: >-
+        object.spec.containers.all(c,
+          has(c.securityContext) &&
+          c.securityContext.?readOnlyRootFilesystem.orValue(false) == true &&
+          c.securityContext.?allowPrivilegeEscalation.orValue(true) == false
+        )
+      message: >-
+        Every container must set securityContext.readOnlyRootFilesystem=true
+        and securityContext.allowPrivilegeEscalation=false.

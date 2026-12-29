@@ -1,0 +1,3 @@
+- op: add
+  path: /spec/matchConstraints/namespaceSelector/matchExpressions/0/values/-
+  value: docguard-deps

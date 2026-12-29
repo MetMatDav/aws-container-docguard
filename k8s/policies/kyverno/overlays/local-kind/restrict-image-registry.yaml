@@ -1,0 +1,54 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-image-registry
+  annotations:
+    policies.kyverno.io/title: Restrict Container Images (Local kind)
+    policies.kyverno.io/category: Supply Chain Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Allows only locally built immutable DocGuard images inside application
+      namespaces and blocks external registries or the mutable :latest tag.
+spec:
+  failurePolicy: Fail
+  validationActions:
+    - Deny
+  autogen:
+    podControllers:
+      controllers:
+        - deployments
+        - statefulsets
+        - daemonsets
+        - jobs
+        - cronjobs
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - kube-public
+            - kube-node-lease
+            - kyverno
+            - keda
+            - docguard-deps
+    resourceRules:
+      - apiGroups:
+          - ""
+        apiVersions:
+          - v1
+        operations:
+          - CREATE
+          - UPDATE
+        resources:
+          - pods
+  validations:
+    - expression: >-
+        object.spec.containers.all(c,
+          (c.image.startsWith('docguard-api:v') || c.image.startsWith('docguard-worker:v')) &&
+          !c.image.endsWith(':latest')
+        )
+      message: >-
+        Only pinned docguard-api:v* or docguard-worker:v* images are allowed
+        in local kind (external registries and :latest are forbidden).

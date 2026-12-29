@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: docguard-config
+  namespace: docguard
+data:
+  AWS_ACCESS_KEY_ID: "test"
+  AWS_SECRET_ACCESS_KEY: "test"
+  AWS_ENDPOINT_URL: "http://localstack.docguard-deps.svc.cluster.local:4566"
+  DOCGUARD_S3_BUCKET: "docguard-lab-uploads"
+  DOCGUARD_SQS_QUEUE_URL: "http://localstack.docguard-deps.svc.cluster.local:4566/000000000000/docguard-lab-jobs"
+  DOCGUARD_DDB_TABLE: "docguard-lab-jobs"
+  BEDROCK_MODE: "stub"
+  DOCGUARD_ROUTE: "route_a_ocr"
+  STUB_LATENCY_MS: "0"
+  SQS_WAIT_SECONDS: "5"

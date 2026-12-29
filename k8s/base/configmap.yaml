@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: docguard-config
+  namespace: docguard
+  labels:
+    app.kubernetes.io/part-of: docguard
+    cost-center: docguard
+data:
+  AWS_REGION: "us-east-1"
+  DOCGUARD_S3_BUCKET: "REPLACE_IN_OVERLAY"
+  DOCGUARD_SQS_QUEUE_URL: "REPLACE_IN_OVERLAY"
+  DOCGUARD_DDB_TABLE: "REPLACE_IN_OVERLAY"
+  DOCGUARD_MAX_PDF_BYTES: "4718592"
+  DOCGUARD_MAX_PDF_PAGES: "20"
+  BEDROCK_MODE: "stub"
+  BEDROCK_MODEL_ID: "us.amazon.nova-2-lite-v1:0"
+  BEDROCK_MAX_TOKENS: "512"
+  DOCGUARD_ROUTE: "route_b_pdf"
+  STUB_LATENCY_MS: "0"
+  SQS_WAIT_SECONDS: "10"

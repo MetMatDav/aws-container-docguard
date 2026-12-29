@@ -1,0 +1,37 @@
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: docguard-sqs-pod-identity
+  namespace: docguard
+  labels:
+    app.kubernetes.io/part-of: docguard
+    cost-center: docguard
+spec:
+  podIdentity:
+    provider: aws
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: docguard-worker-sqs
+  namespace: docguard
+  labels:
+    app.kubernetes.io/name: docguard-worker
+    app.kubernetes.io/part-of: docguard
+    cost-center: docguard
+spec:
+  scaleTargetRef:
+    name: docguard-worker
+  pollingInterval: 15
+  cooldownPeriod: 60
+  minReplicaCount: 0
+  maxReplicaCount: 6
+  triggers:
+    - type: aws-sqs-queue
+      authenticationRef:
+        name: docguard-sqs-pod-identity
+      metadata:
+        queueURL: "https://sqs.us-east-1.amazonaws.com/123456789012/docguard-lab-jobs"
+        queueLength: "2"
+        awsRegion: "us-east-1"
+        scaleOnInFlight: "true"

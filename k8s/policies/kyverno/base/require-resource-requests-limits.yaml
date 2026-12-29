@@ -1,0 +1,59 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-resource-requests-limits
+  annotations:
+    policies.kyverno.io/title: Require CPU and Memory Requests and Limits
+    policies.kyverno.io/category: FinOps & Reliability
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      Every container must explicitly declare CPU and memory requests and
+      limits to prevent noisy-neighbor exhaustion and keep FinOps sizing
+      predictable.
+spec:
+  failurePolicy: Fail
+  validationActions:
+    - Deny
+  autogen:
+    podControllers:
+      controllers:
+        - deployments
+        - statefulsets
+        - daemonsets
+        - jobs
+        - cronjobs
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - kube-public
+            - kube-node-lease
+            - kyverno
+            - keda
+    resourceRules:
+      - apiGroups:
+          - ""
+        apiVersions:
+          - v1
+        operations:
+          - CREATE
+          - UPDATE
+        resources:
+          - pods
+  validations:
+    - expression: >-
+        object.spec.containers.all(c,
+          has(c.resources) &&
+          has(c.resources.requests) &&
+          has(c.resources.limits) &&
+          ('cpu' in c.resources.requests) &&
+          ('memory' in c.resources.requests) &&
+          ('cpu' in c.resources.limits) &&
+          ('memory' in c.resources.limits)
+        )
+      message: >-
+        Every container must define resources.requests (cpu, memory) and
+        resources.limits (cpu, memory).

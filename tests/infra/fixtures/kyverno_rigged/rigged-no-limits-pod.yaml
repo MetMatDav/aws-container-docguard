@@ -1,0 +1,24 @@
+# Failure Mode #5 fixture: violates require-resource-requests-limits
+apiVersion: v1
+kind: Pod
+metadata:
+  name: rigged-no-limits-pod
+  namespace: docguard
+  labels:
+    cost-center: docguard
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: bad
+      image: docguard-api:v0.3.1
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
