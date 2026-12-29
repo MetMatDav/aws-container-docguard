@@ -115,8 +115,7 @@ def test_eks_overlay_uses_private_ecr_pod_identity_auto_alb_and_keda() -> None:
     api_dep = _find_doc(docs, "Deployment", "docguard-api")
     api_spec = api_dep["spec"]["template"]["spec"]
     assert (
-        ".dkr.ecr.us-east-1.amazonaws.com/docguard-lab-api:v"
-        in api_spec["containers"][0]["image"]
+        ".dkr.ecr.us-east-1.amazonaws.com/docguard-lab-api:v" in api_spec["containers"][0]["image"]
     )
     assert api_spec["nodeSelector"] == {
         "kubernetes.io/arch": "amd64",

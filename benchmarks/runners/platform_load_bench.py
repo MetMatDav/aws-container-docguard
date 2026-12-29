@@ -272,8 +272,7 @@ def run_smoke(
 
     total_cost = sum((Decimal(s.cost_usd) for s in samples), Decimal("0"))
     expectations_met = all(
-        sample.status == expected
-        for sample, (_fn, expected) in zip(samples, cases, strict=True)
+        sample.status == expected for sample, (_fn, expected) in zip(samples, cases, strict=True)
     )
 
     return {

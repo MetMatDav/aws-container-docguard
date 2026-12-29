@@ -434,9 +434,7 @@ class InMemoryJobStore:
         if job is None:
             raise JobNotFoundError(f"Job {job_id} not found")
         if job.status != JobStatus.NEEDS_REVIEW:
-            raise JobConflictError(
-                f"Job {job_id} is in state {job.status.value}, not NEEDS_REVIEW"
-            )
+            raise JobConflictError(f"Job {job_id} is in state {job.status.value}, not NEEDS_REVIEW")
         now = utc_now_iso()
         job.status = decision
         job.updated_at = now
