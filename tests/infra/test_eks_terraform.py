@@ -22,6 +22,7 @@ def test_eks_network_owns_ephemeral_nat_and_subnet_tags() -> None:
 def test_eks_cluster_enables_auto_mode_and_private_nodes() -> None:
     eks_tf = (EKS_DIR / "eks.tf").read_text(encoding="utf-8")
     assert "bootstrap_self_managed_addons = false" in eks_tf
+    assert 'enabled_cluster_log_types     = ["api", "audit", "authenticator"]' in eks_tf
     assert 'authentication_mode                         = "API"' in eks_tf
     assert "private_subnet_ids" in eks_tf
     assert "public_access_cidrs     = var.allowed_ingress_cidrs" in eks_tf
@@ -47,13 +48,16 @@ def test_eks_iam_enforces_pod_identity_least_privilege_and_confused_deputy_guard
     assert "AmazonEKSWorkerNodeMinimalPolicy" in iam_tf
     assert "AmazonEC2ContainerRegistryPullOnly" in iam_tf
 
-    # API Pod role must have zero Bedrock permissions.
+    # API Pod role must have zero Bedrock permissions and no unrestricted PutItem.
     api_policy = iam_tf.split('data "aws_iam_policy_document" "api_pod"')[1].split(
         'resource "aws_iam_role_policy" "api_pod"'
     )[0]
     assert "bedrock:" not in api_policy
+    assert "dynamodb:PutItem" not in api_policy
+    assert 'variable = "dynamodb:Attributes"' in api_policy
+    assert '"extraction"' not in api_policy
 
-    # Worker Pod role must scope Bedrock and guard DynamoDB attributes.
+    # Worker Pod role must scope Bedrock and guard DynamoDB attributes (including lease fields).
     worker_policy = iam_tf.split('data "aws_iam_policy_document" "worker_pod"')[1].split(
         'resource "aws_iam_role_policy" "worker_pod"'
     )[0]
@@ -61,6 +65,8 @@ def test_eks_iam_enforces_pod_identity_least_privilege_and_confused_deputy_guard
     assert 'test     = "ForAllValues:StringEquals"' in worker_policy
     assert 'test     = "Null"' in worker_policy
     assert 'variable = "dynamodb:Attributes"' in worker_policy
+    assert '"lease_expires_at"' in worker_policy
+    assert '"lease_token"' in worker_policy
     assert '"reviewed_at"' not in worker_policy
     assert '"reviewer_notes"' not in worker_policy
 

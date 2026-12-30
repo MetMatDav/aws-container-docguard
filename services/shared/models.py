@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Decimal, DecimalException, InvalidOperation
 from enum import StrEnum
 from typing import Literal
 
@@ -26,25 +26,49 @@ _CURRENCY_PREFIX_SUFFIX_RE = re.compile(
 )
 
 
+_THOUSANDS_GROUPED_RE = re.compile(r"^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$")
+
+
 def _coerce_decimal(value: object) -> Decimal:
-    """Coerce numeric strings, ints, or Decimals cleanly without float drift."""
-    if isinstance(value, Decimal):
-        return value
+    """Coerce numeric strings, ints, or Decimals cleanly without float drift.
+
+    Rejects non-finite values (NaN, Infinity) and ambiguous European decimal-comma
+    strings (e.g., '50,00') instead of silently inflating them by 100x.
+    """
     if isinstance(value, bool):
         raise ValueError("Boolean is not a valid Decimal amount")
-    if isinstance(value, (int, str)):
+    if isinstance(value, Decimal):
+        result = value
+    elif isinstance(value, (int, str)):
         cleaned = value.strip() if isinstance(value, str) else value
         if isinstance(cleaned, str):
-            # Strip currency symbols, ISO codes (e.g. "USD 1,801.00"), and thousands commas.
+            # Strip currency symbols and ISO codes (e.g. "USD 1,801.00").
             cleaned = _CURRENCY_PREFIX_SUFFIX_RE.sub("", cleaned).strip()
             cleaned = _CURRENCY_PREFIX_SUFFIX_RE.sub("", cleaned).strip()
-            cleaned = cleaned.replace("$", "").replace("€", "").replace("£", "")
-            cleaned = cleaned.replace(",", "").strip()
-        return Decimal(str(cleaned))
-    if isinstance(value, float):
+            cleaned = cleaned.replace("$", "").replace("€", "").replace("£", "").strip()
+            if "," in cleaned:
+                if _THOUSANDS_GROUPED_RE.match(cleaned):
+                    cleaned = cleaned.replace(",", "")
+                else:
+                    raise ValueError(
+                        f"Ambiguous comma-formatted decimal amount '{cleaned}' requires review"
+                    )
+        try:
+            result = Decimal(str(cleaned))
+        except (InvalidOperation, DecimalException) as exc:
+            raise ValueError(f"Invalid Decimal amount: {value!r}") from exc
+    elif isinstance(value, float):
         # Convert through str() to avoid binary float representation artifacts.
-        return Decimal(str(value))
-    raise ValueError(f"Unsupported Decimal input type: {type(value).__name__}")
+        try:
+            result = Decimal(str(value))
+        except (InvalidOperation, DecimalException) as exc:
+            raise ValueError(f"Invalid float Decimal amount: {value!r}") from exc
+    else:
+        raise ValueError(f"Unsupported Decimal input type: {type(value).__name__}")
+
+    if not result.is_finite():
+        raise ValueError(f"Non-finite Decimal amount is not allowed: {value!r}")
+    return result
 
 
 class JobStatus(StrEnum):
@@ -84,7 +108,7 @@ class InvoiceExtraction(BaseModel):
 
     invoice_number: str = Field(default="")
     vendor: str = Field(default="")
-    currency: str = Field(default="USD")
+    currency: str = Field(default="")
     subtotal: Decimal
     tax: Decimal
     total: Decimal
@@ -100,7 +124,7 @@ class InvoiceExtraction(BaseModel):
     @classmethod
     def _normalize_currency(cls, value: object) -> str:
         if value is None:
-            return "USD"
+            return ""
         return str(value).strip().upper()
 
 
@@ -144,5 +168,9 @@ class JobRecord(BaseModel):
     validation: ValidationResult | None = None
     telemetry: ModelTelemetry | None = None
     error_message: str | None = None
+    submitted_by: str | None = None
     reviewer_notes: str | None = None
     reviewed_at: str | None = None
+    reviewed_by: str | None = None
+    lease_expires_at: str | None = None
+    lease_token: str | None = None

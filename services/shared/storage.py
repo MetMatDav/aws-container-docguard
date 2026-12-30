@@ -6,10 +6,13 @@ Key/Attr condition builders so state-machine transitions are atomic.
 
 from __future__ import annotations
 
-import io
+import base64
+import hashlib
 import json
 import os
+import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal, Protocol
 
@@ -42,7 +45,7 @@ class JobNotFoundError(Exception):
 
 class BlobStore(Protocol):
     def put_pdf(self, key: str, data: bytes) -> None: ...
-    def get_pdf(self, key: str) -> bytes: ...
+    def get_pdf(self, key: str, *, max_bytes: int = DEFAULT_MAX_PDF_BYTES) -> bytes: ...
 
 
 class JobQueue(Protocol):
@@ -51,14 +54,17 @@ class JobQueue(Protocol):
         self, max_messages: int = 1, wait_seconds: int = 10
     ) -> list[dict[str, Any]]: ...
     def delete_message(self, receipt_handle: str) -> None: ...
+    def change_message_visibility(self, receipt_handle: str, visibility_timeout: int) -> None: ...
 
 
 class JobStore(Protocol):
     def create_job(self, job: JobRecord) -> JobRecord: ...
     def get_job(self, job_id: str) -> JobRecord | None: ...
     def list_jobs(self, status: JobStatus | None = None, limit: int = 50) -> list[JobRecord]: ...
-    def transition_to_processing(self, job_id: str) -> bool: ...
-    def release_to_queued(self, job_id: str) -> bool: ...
+    def transition_to_processing(
+        self, job_id: str, *, lease_token: str | None = None, lease_seconds: int = 75
+    ) -> bool: ...
+    def release_to_queued(self, job_id: str, *, lease_token: str | None = None) -> bool: ...
     def record_worker_result(
         self,
         job_id: str,
@@ -68,6 +74,7 @@ class JobStore(Protocol):
         validation: ValidationResult | None = None,
         telemetry: ModelTelemetry | None = None,
         error_message: str | None = None,
+        lease_token: str | None = None,
     ) -> JobRecord: ...
     def record_human_review(
         self,
@@ -75,6 +82,7 @@ class JobStore(Protocol):
         *,
         decision: Literal[JobStatus.APPROVED_HUMAN, JobStatus.REJECTED],
         reviewer_notes: str | None = None,
+        reviewed_by: str | None = None,
     ) -> JobRecord: ...
 
 
@@ -109,18 +117,26 @@ class S3BlobStore:
         )
 
     def put_pdf(self, key: str, data: bytes) -> None:
-        buf = io.BytesIO(data)
-        self._client.upload_fileobj(
-            buf,
-            self._bucket,
-            key,
-            ExtraArgs={"ContentType": "application/pdf"},
+        checksum_b64 = base64.b64encode(hashlib.sha256(data).digest()).decode("ascii")
+        self._client.put_object(
+            Bucket=self._bucket,
+            Key=key,
+            Body=data,
+            ContentType="application/pdf",
+            IfNoneMatch="*",
+            ChecksumAlgorithm="SHA256",
+            ChecksumSHA256=checksum_b64,
         )
 
-    def get_pdf(self, key: str) -> bytes:
+    def get_pdf(self, key: str, *, max_bytes: int = DEFAULT_MAX_PDF_BYTES) -> bytes:
         response = self._client.get_object(Bucket=self._bucket, Key=key)
         with response["Body"] as body:
-            return bytes(body.read())
+            data = bytes(body.read(max_bytes + 1))
+        if len(data) > max_bytes:
+            raise ValueError(
+                f"S3 object {key} exceeds maximum allowed PDF size of {max_bytes} bytes"
+            )
+        return data
 
 
 class SQSJobQueue:
@@ -155,6 +171,13 @@ class SQSJobQueue:
             ReceiptHandle=receipt_handle,
         )
 
+    def change_message_visibility(self, receipt_handle: str, visibility_timeout: int) -> None:
+        self._client.change_message_visibility(
+            QueueUrl=self._queue_url,
+            ReceiptHandle=receipt_handle,
+            VisibilityTimeout=visibility_timeout,
+        )
+
 
 class DynamoJobStore:
     def __init__(self, table_name: str, *, resource: Any | None = None) -> None:
@@ -165,10 +188,28 @@ class DynamoJobStore:
         self._table = self._resource.Table(table_name)
 
     def create_job(self, job: JobRecord) -> JobRecord:
+        item = _record_to_item(job)
+        # Use conditional UpdateItem (matching attribute-scoped API IAM without PutItem)
+        # so an API role cannot blindly replace an existing item's worker attributes.
+        set_parts: list[str] = []
+        expr_names: dict[str, str] = {}
+        expr_values: dict[str, Any] = {}
+        for idx, (attr_name, attr_val) in enumerate(item.items()):
+            if attr_name == "job_id":
+                continue
+            name_key = f"#a{idx}"
+            val_key = f":v{idx}"
+            expr_names[name_key] = attr_name
+            expr_values[val_key] = attr_val
+            set_parts.append(f"{name_key} = {val_key}")
         try:
-            self._table.put_item(
-                Item=_record_to_item(job),
+            self._table.update_item(
+                Key={"job_id": job.job_id},
+                UpdateExpression="SET " + ", ".join(set_parts),
+                ExpressionAttributeNames=expr_names,
+                ExpressionAttributeValues=expr_values,
                 ConditionExpression=Attr("job_id").not_exists(),
+                ReturnValues="NONE",
             )
         except self._table.meta.client.exceptions.ConditionalCheckFailedException as exc:
             raise JobConflictError(f"Job {job.job_id} already exists") from exc
@@ -199,33 +240,62 @@ class DynamoJobStore:
             )[:limit]
         return [JobRecord.model_validate(item) for item in items]
 
-    def transition_to_processing(self, job_id: str) -> bool:
+    def transition_to_processing(
+        self, job_id: str, *, lease_token: str | None = None, lease_seconds: int = 75
+    ) -> bool:
+        now = datetime.now(UTC)
+        now_iso = now.isoformat(timespec="microseconds")
+        lease_expires_at = (now + timedelta(seconds=lease_seconds)).isoformat(
+            timespec="microseconds"
+        )
+        token = lease_token or str(uuid.uuid4())
         try:
             self._table.update_item(
                 Key={"job_id": job_id},
-                UpdateExpression="SET #s = :processing, updated_at = :now",
+                UpdateExpression=(
+                    "SET #s = :processing, updated_at = :now, "
+                    "lease_expires_at = :lease_exp, lease_token = :token"
+                ),
                 ExpressionAttributeNames={"#s": "status"},
                 ExpressionAttributeValues={
                     ":processing": JobStatus.PROCESSING.value,
-                    ":now": utc_now_iso(),
+                    ":now": now_iso,
+                    ":lease_exp": lease_expires_at,
+                    ":token": token,
                 },
-                ConditionExpression=Attr("status").eq(JobStatus.QUEUED.value),
+                ConditionExpression=(
+                    Attr("status").eq(JobStatus.QUEUED.value)
+                    | (
+                        Attr("status").eq(JobStatus.PROCESSING.value)
+                        & (
+                            Attr("lease_expires_at").not_exists()
+                            | Attr("lease_expires_at").lt(now_iso)
+                        )
+                    )
+                ),
+                ReturnValues="NONE",
             )
             return True
         except self._table.meta.client.exceptions.ConditionalCheckFailedException:
             return False
 
-    def release_to_queued(self, job_id: str) -> bool:
+    def release_to_queued(self, job_id: str, *, lease_token: str | None = None) -> bool:
+        condition = Attr("status").eq(JobStatus.PROCESSING.value)
+        if lease_token is not None:
+            condition = condition & Attr("lease_token").eq(lease_token)
         try:
             self._table.update_item(
                 Key={"job_id": job_id},
-                UpdateExpression="SET #s = :queued, updated_at = :now",
+                UpdateExpression=(
+                    "SET #s = :queued, updated_at = :now REMOVE lease_expires_at, lease_token"
+                ),
                 ExpressionAttributeNames={"#s": "status"},
                 ExpressionAttributeValues={
                     ":queued": JobStatus.QUEUED.value,
                     ":now": utc_now_iso(),
                 },
-                ConditionExpression=Attr("status").eq(JobStatus.PROCESSING.value),
+                ConditionExpression=condition,
+                ReturnValues="NONE",
             )
             return True
         except self._table.meta.client.exceptions.ConditionalCheckFailedException:
@@ -240,6 +310,7 @@ class DynamoJobStore:
         validation: ValidationResult | None = None,
         telemetry: ModelTelemetry | None = None,
         error_message: str | None = None,
+        lease_token: str | None = None,
     ) -> JobRecord:
         assert_transition(JobStatus.PROCESSING, status, actor="worker")
 
@@ -265,18 +336,24 @@ class DynamoJobStore:
             set_parts.append("error_message = :error_message")
             values[":error_message"] = error_message
 
+        condition = Attr("status").eq(JobStatus.PROCESSING.value)
+        if lease_token is not None:
+            condition = condition & Attr("lease_token").eq(lease_token)
+
         try:
             self._table.update_item(
                 Key={"job_id": job_id},
-                UpdateExpression="SET " + ", ".join(set_parts),
+                UpdateExpression="SET "
+                + ", ".join(set_parts)
+                + " REMOVE lease_expires_at, lease_token",
                 ExpressionAttributeNames={"#s": "status"},
                 ExpressionAttributeValues=values,
-                ConditionExpression=Attr("status").eq(JobStatus.PROCESSING.value),
+                ConditionExpression=condition,
                 ReturnValues="NONE",
             )
         except self._table.meta.client.exceptions.ConditionalCheckFailedException as exc:
             raise JobConflictError(
-                f"Job {job_id} is not in PROCESSING state; refusing worker overwrite"
+                f"Job {job_id} is not in PROCESSING state or lease expired; refusing overwrite"
             ) from exc
 
         updated = self.get_job(job_id)
@@ -290,6 +367,7 @@ class DynamoJobStore:
         *,
         decision: Literal[JobStatus.APPROVED_HUMAN, JobStatus.REJECTED],
         reviewer_notes: str | None = None,
+        reviewed_by: str | None = None,
     ) -> JobRecord:
         assert_transition(JobStatus.NEEDS_REVIEW, decision, actor="human")
 
@@ -299,25 +377,43 @@ class DynamoJobStore:
         if reviewer_notes:
             set_parts.append("reviewer_notes = :notes")
             values[":notes"] = reviewer_notes
+        if reviewed_by is not None:
+            set_parts.append("reviewed_by = :reviewed_by")
+            values[":reviewed_by"] = reviewed_by
+
+        condition = Attr("status").eq(JobStatus.NEEDS_REVIEW.value)
+        if reviewed_by is not None:
+            condition = (
+                condition & Attr("submitted_by").exists() & Attr("submitted_by").ne(reviewed_by)
+            )
 
         try:
-            resp = self._table.update_item(
+            self._table.update_item(
                 Key={"job_id": job_id},
                 UpdateExpression="SET " + ", ".join(set_parts),
                 ExpressionAttributeNames={"#s": "status"},
                 ExpressionAttributeValues=values,
-                ConditionExpression=Attr("status").eq(JobStatus.NEEDS_REVIEW.value),
-                ReturnValues="ALL_NEW",
+                ConditionExpression=condition,
+                ReturnValues="NONE",
             )
         except self._table.meta.client.exceptions.ConditionalCheckFailedException as exc:
             existing = self.get_job(job_id)
             if existing is None:
                 raise JobNotFoundError(f"Job {job_id} not found") from exc
+            if reviewed_by is not None and existing.submitted_by is None:
+                raise JobConflictError(
+                    "Job lacks a verified submitter and cannot be approved"
+                ) from exc
+            if reviewed_by is not None and existing.submitted_by == reviewed_by:
+                raise JobConflictError("Uploaders cannot self-approve their own jobs") from exc
             raise JobConflictError(
                 f"Job {job_id} is in state {existing.status.value}, not NEEDS_REVIEW"
             ) from exc
 
-        return JobRecord.model_validate(resp["Attributes"])
+        updated = self.get_job(job_id)
+        if updated is None:
+            raise JobNotFoundError(f"Job {job_id} disappeared after human review")
+        return updated
 
 
 class InMemoryBlobStore:
@@ -327,13 +423,19 @@ class InMemoryBlobStore:
     def put_pdf(self, key: str, data: bytes) -> None:
         self.objects[key] = data
 
-    def get_pdf(self, key: str) -> bytes:
-        return self.objects[key]
+    def get_pdf(self, key: str, *, max_bytes: int = DEFAULT_MAX_PDF_BYTES) -> bytes:
+        data = self.objects[key]
+        if len(data) > max_bytes:
+            raise ValueError(
+                f"S3 object {key} exceeds maximum allowed PDF size of {max_bytes} bytes"
+            )
+        return data
 
 
 class InMemoryJobQueue:
     def __init__(self) -> None:
         self.messages: list[dict[str, Any]] = []
+        self.visibility_updates: list[tuple[str, int]] = []
         self._counter = 0
 
     def enqueue_job(self, job_id: str) -> str:
@@ -358,6 +460,9 @@ class InMemoryJobQueue:
     def delete_message(self, receipt_handle: str) -> None:
         self.messages = [m for m in self.messages if m["ReceiptHandle"] != receipt_handle]
 
+    def change_message_visibility(self, receipt_handle: str, visibility_timeout: int) -> None:
+        self.visibility_updates.append((receipt_handle, visibility_timeout))
+
 
 class InMemoryJobStore:
     def __init__(self) -> None:
@@ -380,20 +485,38 @@ class InMemoryJobStore:
         items.sort(key=lambda j: j.created_at, reverse=True)
         return [j.model_copy(deep=True) for j in items[:limit]]
 
-    def transition_to_processing(self, job_id: str) -> bool:
+    def transition_to_processing(
+        self, job_id: str, *, lease_token: str | None = None, lease_seconds: int = 75
+    ) -> bool:
         job = self.jobs.get(job_id)
-        if job is None or job.status != JobStatus.QUEUED:
+        if job is None:
+            return False
+        now = datetime.now(UTC)
+        now_iso = now.isoformat(timespec="microseconds")
+        can_claim = job.status == JobStatus.QUEUED or (
+            job.status == JobStatus.PROCESSING
+            and (job.lease_expires_at is None or job.lease_expires_at < now_iso)
+        )
+        if not can_claim:
             return False
         job.status = JobStatus.PROCESSING
-        job.updated_at = utc_now_iso()
+        job.updated_at = now_iso
+        job.lease_expires_at = (now + timedelta(seconds=lease_seconds)).isoformat(
+            timespec="microseconds"
+        )
+        job.lease_token = lease_token or str(uuid.uuid4())
         return True
 
-    def release_to_queued(self, job_id: str) -> bool:
+    def release_to_queued(self, job_id: str, *, lease_token: str | None = None) -> bool:
         job = self.jobs.get(job_id)
         if job is None or job.status != JobStatus.PROCESSING:
             return False
+        if lease_token is not None and job.lease_token != lease_token:
+            return False
         job.status = JobStatus.QUEUED
         job.updated_at = utc_now_iso()
+        job.lease_expires_at = None
+        job.lease_token = None
         return True
 
     def record_worker_result(
@@ -405,17 +528,22 @@ class InMemoryJobStore:
         validation: ValidationResult | None = None,
         telemetry: ModelTelemetry | None = None,
         error_message: str | None = None,
+        lease_token: str | None = None,
     ) -> JobRecord:
         assert_transition(JobStatus.PROCESSING, status, actor="worker")
         job = self.jobs.get(job_id)
         if job is None or job.status != JobStatus.PROCESSING:
             raise JobConflictError(f"Job {job_id} is not in PROCESSING state")
+        if lease_token is not None and job.lease_token != lease_token:
+            raise JobConflictError(f"Job {job_id} lease_token mismatch")
         job.status = status
         job.updated_at = utc_now_iso()
         job.extraction = extraction
         job.validation = validation
         job.telemetry = telemetry
         job.error_message = error_message
+        job.lease_expires_at = None
+        job.lease_token = None
         return job.model_copy(deep=True)
 
     def record_human_review(
@@ -424,6 +552,7 @@ class InMemoryJobStore:
         *,
         decision: Literal[JobStatus.APPROVED_HUMAN, JobStatus.REJECTED],
         reviewer_notes: str | None = None,
+        reviewed_by: str | None = None,
     ) -> JobRecord:
         try:
             assert_transition(JobStatus.NEEDS_REVIEW, decision, actor="human")
@@ -435,11 +564,17 @@ class InMemoryJobStore:
             raise JobNotFoundError(f"Job {job_id} not found")
         if job.status != JobStatus.NEEDS_REVIEW:
             raise JobConflictError(f"Job {job_id} is in state {job.status.value}, not NEEDS_REVIEW")
+        if reviewed_by is not None:
+            if job.submitted_by is None:
+                raise JobConflictError("Job lacks a verified submitter and cannot be approved")
+            if job.submitted_by == reviewed_by:
+                raise JobConflictError("Uploaders cannot self-approve their own jobs")
         now = utc_now_iso()
         job.status = decision
         job.updated_at = now
         job.reviewed_at = now
         job.reviewer_notes = reviewer_notes
+        job.reviewed_by = reviewed_by
         return job.model_copy(deep=True)
 
 

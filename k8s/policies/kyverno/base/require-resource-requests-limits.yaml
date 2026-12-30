@@ -53,7 +53,16 @@ spec:
           ('memory' in c.resources.requests) &&
           ('cpu' in c.resources.limits) &&
           ('memory' in c.resources.limits)
+        ) &&
+        object.spec.?initContainers.orValue([]).all(c,
+          has(c.resources) &&
+          has(c.resources.requests) &&
+          has(c.resources.limits) &&
+          ('cpu' in c.resources.requests) &&
+          ('memory' in c.resources.requests) &&
+          ('cpu' in c.resources.limits) &&
+          ('memory' in c.resources.limits)
         )
       message: >-
-        Every container must define resources.requests (cpu, memory) and
-        resources.limits (cpu, memory).
+        Every container and initContainer must define resources.requests
+        (cpu, memory) and resources.limits (cpu, memory).

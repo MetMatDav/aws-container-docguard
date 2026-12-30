@@ -1,0 +1,48 @@
+# Rigged fixture: attempts to sneak an unapproved external :latest native sidecar
+# initContainer with writable rootfs and no resource limits inside namespace docguard.
+# Must be rejected by restrict-image-registry, require-resource-requests-limits,
+# and require-non-root-and-readonly-fs.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: rigged-init-container-pod
+  namespace: docguard
+  labels:
+    cost-center: docguard
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  initContainers:
+    - name: sidecar
+      image: docker.io/library/alpine:latest
+      restartPolicy: Always
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        readOnlyRootFilesystem: false
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+  containers:
+    - name: app
+      image: docguard-api:v0.3.1
+      resources:
+        requests:
+          cpu: "100m"
+          memory: "128Mi"
+        limits:
+          cpu: "100m"
+          memory: "128Mi"
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL

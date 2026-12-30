@@ -3,6 +3,7 @@ resource "aws_eks_cluster" "main" {
   role_arn                      = aws_iam_role.eks_cluster.arn
   version                       = var.kubernetes_version
   bootstrap_self_managed_addons = false
+  enabled_cluster_log_types     = ["api", "audit", "authenticator"]
 
   access_config {
     authentication_mode                         = "API"

@@ -1,16 +1,23 @@
-"""SQS consumer loop with graceful SIGTERM handling for Spot interruptions."""
+"""SQS consumer loop with graceful SIGTERM handling, lease fencing, and deterministic gates."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import signal
 import sys
 import threading
+import uuid
 from typing import Any
 
-from services.shared.models import ExtractionRoute, JobStatus, ModelTelemetry
+from services.shared.models import (
+    ExtractionRoute,
+    JobStatus,
+    ModelTelemetry,
+    ValidationFinding,
+)
 from services.shared.storage import (
     BlobStore,
     JobConflictError,
@@ -43,6 +50,42 @@ TERMINAL_OR_REVIEW_STATES = frozenset(
 )
 
 
+def _parse_job_id_from_message(message: dict[str, Any]) -> str:
+    """Validate SQS body is a JSON object with a canonical lowercase UUID job_id."""
+    body = json.loads(message["Body"])
+    if not isinstance(body, dict):
+        raise TypeError("SQS message body must be a JSON object")
+    raw_job_id = body["job_id"]
+    if not isinstance(raw_job_id, str):
+        raise TypeError("job_id must be a string")
+    parsed = uuid.UUID(raw_job_id)
+    if str(parsed) != raw_job_id:
+        raise ValueError("job_id must be a canonical lowercase UUID")
+    return raw_job_id
+
+
+def _safe_release(
+    store: JobStore,
+    queue: JobQueue,
+    job_id: str,
+    lease_token: str,
+    receipt_handle: str,
+    *,
+    immediate_retry: bool = False,
+) -> None:
+    """Release PROCESSING lease safely without letting transient DynamoDB/SQS errors crash PID 1."""
+    try:
+        released = store.release_to_queued(job_id, lease_token=lease_token)
+    except Exception:
+        logger.exception("Failed to release job %s back to QUEUED; lease TTL will recover", job_id)
+        return
+    if released and immediate_retry:
+        try:
+            queue.change_message_visibility(receipt_handle, 0)
+        except Exception:
+            logger.exception("Failed to reset SQS visibility timeout for job %s", job_id)
+
+
 def process_sqs_message(
     message: dict[str, Any],
     *,
@@ -53,26 +96,25 @@ def process_sqs_message(
     route: ExtractionRoute = ExtractionRoute.ROUTE_A_OCR,
     shutdown_event: threading.Event | None = None,
 ) -> JobStatus | None:
-    """Process one SQS message idempotently and enforce the deterministic gate.
+    """Process one SQS message idempotently with lease fencing and deterministic gates.
 
     Returns the resulting JobStatus, or None if the message was skipped or
     released due to a graceful Spot shutdown signal.
     """
     receipt_handle = str(message["ReceiptHandle"])
     try:
-        body = json.loads(message["Body"])
-        job_id = str(body["job_id"])
+        job_id = _parse_job_id_from_message(message)
     except (KeyError, ValueError, TypeError) as exc:
         logger.error("Malformed SQS message body; deleting poison payload: %s", exc)
         queue.delete_message(receipt_handle)
         return None
 
-    # Claim job atomically: QUEUED -> PROCESSING.
-    claimed = store.transition_to_processing(job_id)
+    lease_token = str(uuid.uuid4())
+    # Claim job atomically: QUEUED -> PROCESSING (or reclaim expired PROCESSING lease).
+    claimed = store.transition_to_processing(job_id, lease_token=lease_token)
     if not claimed:
         existing = store.get_job(job_id)
         if existing is None or existing.status in TERMINAL_OR_REVIEW_STATES:
-            # Redelivery of an already completed or missing job: delete without overwriting.
             logger.info(
                 "Skipping redelivered job %s (status=%s); deleting duplicate message",
                 job_id,
@@ -80,7 +122,7 @@ def process_sqs_message(
             )
             queue.delete_message(receipt_handle)
         else:
-            logger.info("Job %s already being processed by another worker; skipping", job_id)
+            logger.info("Job %s already being processed with active lease; skipping", job_id)
         return None
 
     job = store.get_job(job_id)
@@ -91,31 +133,57 @@ def process_sqs_message(
     try:
         pdf_bytes = blobs.get_pdf(job.s3_key)
 
-        # Spot interruption check before invoking external Bedrock API.
+        # Verify S3 object integrity against the pre-AI digest and size recorded at ingestion.
+        if len(pdf_bytes) != job.size_bytes:
+            raise ValueError(
+                f"S3 PDF size mismatch for job {job_id}: "
+                f"expected {job.size_bytes}, got {len(pdf_bytes)}"
+            )
+        actual_sha256 = hashlib.sha256(pdf_bytes).hexdigest()
+        if actual_sha256 != job.sha256:
+            raise ValueError(f"S3 PDF SHA-256 mismatch for job {job_id}; refusing tampered payload")
+
         if shutdown_event is not None and shutdown_event.is_set():
             logger.warning(
-                "Shutdown requested before inference; releasing job %s to QUEUED", job_id
+                "Shutdown requested before extraction; releasing job %s to QUEUED", job_id
             )
-            store.release_to_queued(job_id)
+            _safe_release(store, queue, job_id, lease_token, receipt_handle, immediate_retry=True)
             return None
 
         extracted_text = ""
         page_pngs: list[bytes] | None = None
+        route_findings: list[ValidationFinding] = []
+
         if route == ExtractionRoute.ROUTE_A_OCR:
             local = extract_text_local(pdf_bytes, ocr_fallback=True)
             extracted_text = local.text
         elif route == ExtractionRoute.ROUTE_B_PDF:
-            # Read embedded text (no OCR) solely for deterministic anti-injection scanning.
-            local = extract_text_local(pdf_bytes, ocr_fallback=False)
+            # OCR image-only/hybrid visual pages so visual injections cannot bypass scanning.
+            local = extract_text_local(pdf_bytes, ocr_fallback=True)
             extracted_text = local.text
         elif route == ExtractionRoute.ROUTE_B_PNG:
-            local = extract_text_local(pdf_bytes, ocr_fallback=False)
+            local = extract_text_local(pdf_bytes, ocr_fallback=True)
             extracted_text = local.text
             page_pngs = render_pdf_pages_to_png(pdf_bytes)
+            observed_pages = max(local.page_count, job.page_count)
+            if observed_pages > len(page_pngs):
+                route_findings.append(
+                    ValidationFinding(
+                        code="DOCUMENT_TRUNCATED_FOR_REVIEW",
+                        severity="ERROR",
+                        message=(
+                            f"PDF has {observed_pages} pages but only {len(page_pngs)} "
+                            "were rasterized for route_b_png; human review required"
+                        ),
+                    )
+                )
 
-        # Also provide OCR text when running StubModelClient on image-only PDFs in Route B.
-        if isinstance(model_client, StubModelClient) and not extracted_text:
-            extracted_text = extract_text_local(pdf_bytes, ocr_fallback=True).text
+        if shutdown_event is not None and shutdown_event.is_set():
+            logger.warning(
+                "Shutdown requested after local extraction; releasing job %s to QUEUED", job_id
+            )
+            _safe_release(store, queue, job_id, lease_token, receipt_handle, immediate_retry=True)
+            return None
 
         model_result = model_client.extract_invoice(
             route=route,
@@ -128,7 +196,8 @@ def process_sqs_message(
         validation = validate_invoice(
             extraction,
             raw_source_text=extracted_text,
-            prior_findings=parse_findings,
+            prior_findings=[*parse_findings, *route_findings],
+            require_source_grounding=True,
         )
         telemetry = ModelTelemetry(
             model_id=model_result.model_id,
@@ -145,6 +214,7 @@ def process_sqs_message(
             extraction=extraction,
             validation=validation,
             telemetry=telemetry,
+            lease_token=lease_token,
         )
         queue.delete_message(receipt_handle)
         logger.info(
@@ -161,25 +231,30 @@ def process_sqs_message(
         logger.warning(
             "Shutdown interrupted in-flight inference for job %s; releasing to QUEUED", job_id
         )
-        store.release_to_queued(job_id)
+        _safe_release(store, queue, job_id, lease_token, receipt_handle, immediate_retry=True)
         return None
     except JobConflictError:
-        logger.warning("State conflict updating job %s; leaving without overwrite", job_id)
+        logger.warning("State/lease conflict updating job %s; leaving without overwrite", job_id)
         return None
     except ValueError as exc:
-        # Unparseable LLM output -> deterministic FAILED state and delete message.
-        logger.error("Unparseable extraction output for job %s: %s", job_id, exc)
-        store.record_worker_result(
-            job_id,
-            status=JobStatus.FAILED,
-            error_message=str(exc),
-        )
+        # Unparseable/tampered/unsafe payload -> deterministic FAILED state and delete message.
+        logger.error("Deterministic failure for job %s: %s", job_id, exc)
+        try:
+            store.record_worker_result(
+                job_id,
+                status=JobStatus.FAILED,
+                error_message=str(exc),
+                lease_token=lease_token,
+            )
+        except JobConflictError:
+            logger.warning("Lease lost before marking job %s FAILED; skipping delete", job_id)
+            return None
         queue.delete_message(receipt_handle)
         return JobStatus.FAILED
     except Exception:
         # Transient error: release job back to QUEUED so SQS retries (up to DLQ).
         logger.exception("Transient worker failure for job %s; releasing to QUEUED", job_id)
-        store.release_to_queued(job_id)
+        _safe_release(store, queue, job_id, lease_token, receipt_handle)
         return None
 
 
@@ -222,19 +297,28 @@ def run_worker_loop(
 ) -> None:
     logger.info("Worker started (route=%s)", route.value)
     while not shutdown_event.is_set():
-        messages = queue.receive_messages(max_messages=1, wait_seconds=poll_wait_seconds)
+        try:
+            messages = queue.receive_messages(max_messages=1, wait_seconds=poll_wait_seconds)
+        except Exception:
+            logger.exception("Transient SQS receive_messages failure; backing off")
+            shutdown_event.wait(timeout=2.0)
+            continue
         for msg in messages:
             if shutdown_event.is_set():
                 break
-            process_sqs_message(
-                msg,
-                store=store,
-                blobs=blobs,
-                queue=queue,
-                model_client=model_client,
-                route=route,
-                shutdown_event=shutdown_event,
-            )
+            try:
+                process_sqs_message(
+                    msg,
+                    store=store,
+                    blobs=blobs,
+                    queue=queue,
+                    model_client=model_client,
+                    route=route,
+                    shutdown_event=shutdown_event,
+                )
+            except Exception:
+                logger.exception("Unhandled error processing SQS message; continuing loop")
+                shutdown_event.wait(timeout=1.0)
     logger.info("Worker shutdown complete")
 
 

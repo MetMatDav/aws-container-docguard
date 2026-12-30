@@ -25,6 +25,12 @@ data "aws_iam_policy_document" "eks_cluster_trust" {
       type        = "Service"
       identifiers = ["eks.amazonaws.com"]
     }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [local.account_id]
+    }
   }
 }
 
@@ -62,6 +68,12 @@ data "aws_iam_policy_document" "eks_node_trust" {
     principals {
       type        = "Service"
       identifiers = ["ec2.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [local.account_id]
     }
   }
 }
@@ -142,12 +154,10 @@ data "aws_iam_policy_document" "api_pod" {
   }
 
   statement {
-    sid    = "DynamoDBApiJobLifecycleAndHumanReview"
+    sid    = "DynamoDBApiReadJobs"
     effect = "Allow"
     actions = [
-      "dynamodb:PutItem",
       "dynamodb:GetItem",
-      "dynamodb:UpdateItem",
       "dynamodb:Query",
       "dynamodb:Scan",
     ]
@@ -155,6 +165,47 @@ data "aws_iam_policy_document" "api_pod" {
       data.terraform_remote_state.shared.outputs.ddb_table_arn,
       "${data.terraform_remote_state.shared.outputs.ddb_table_arn}/index/status-created_at-index",
     ]
+  }
+
+  # Use attribute-scoped UpdateItem (no PutItem) so api cannot overwrite or wipe
+  # worker-owned extraction, validation, telemetry, error_message, or lease attributes.
+  statement {
+    sid       = "DynamoDBApiWriteIngestionAndHumanReviewFieldsOnly"
+    effect    = "Allow"
+    actions   = ["dynamodb:UpdateItem"]
+    resources = [data.terraform_remote_state.shared.outputs.ddb_table_arn]
+
+    condition {
+      test     = "ForAllValues:StringEquals"
+      variable = "dynamodb:Attributes"
+      values = [
+        "job_id",
+        "status",
+        "filename",
+        "s3_key",
+        "sha256",
+        "size_bytes",
+        "page_count",
+        "created_at",
+        "updated_at",
+        "submitted_by",
+        "reviewed_at",
+        "reviewer_notes",
+        "reviewed_by",
+      ]
+    }
+
+    condition {
+      test     = "Null"
+      variable = "dynamodb:Attributes"
+      values   = ["false"]
+    }
+
+    condition {
+      test     = "StringEqualsIfExists"
+      variable = "dynamodb:ReturnValues"
+      values   = ["NONE", "UPDATED_NEW"]
+    }
   }
 }
 
@@ -219,6 +270,8 @@ data "aws_iam_policy_document" "worker_pod" {
         "job_id",
         "status",
         "updated_at",
+        "lease_expires_at",
+        "lease_token",
         "extraction",
         "validation",
         "telemetry",

@@ -24,6 +24,14 @@ resource "aws_s3_bucket_ownership_controls" "uploads" {
   }
 }
 
+resource "aws_s3_bucket_versioning" "uploads" {
+  bucket = aws_s3_bucket.uploads.id
+
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
 resource "aws_s3_bucket_server_side_encryption_configuration" "uploads" {
   bucket = aws_s3_bucket.uploads.id
 
@@ -119,6 +127,58 @@ resource "aws_sqs_queue_redrive_allow_policy" "jobs_dlq" {
   })
 }
 
+data "aws_iam_policy_document" "jobs_queue_tls_only" {
+  statement {
+    sid     = "DenyInsecureTransport"
+    effect  = "Deny"
+    actions = ["sqs:*"]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    resources = [aws_sqs_queue.jobs.arn]
+
+    condition {
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
+    }
+  }
+}
+
+resource "aws_sqs_queue_policy" "jobs_tls_only" {
+  queue_url = aws_sqs_queue.jobs.id
+  policy    = data.aws_iam_policy_document.jobs_queue_tls_only.json
+}
+
+data "aws_iam_policy_document" "jobs_dlq_tls_only" {
+  statement {
+    sid     = "DenyInsecureTransport"
+    effect  = "Deny"
+    actions = ["sqs:*"]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    resources = [aws_sqs_queue.jobs_dlq.arn]
+
+    condition {
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
+    }
+  }
+}
+
+resource "aws_sqs_queue_policy" "jobs_dlq_tls_only" {
+  queue_url = aws_sqs_queue.jobs_dlq.id
+  policy    = data.aws_iam_policy_document.jobs_dlq_tls_only.json
+}
+
 resource "aws_dynamodb_table" "jobs" {
   name         = "${var.project_prefix}-${var.environment}-jobs"
   billing_mode = "PAY_PER_REQUEST"
@@ -151,8 +211,11 @@ resource "aws_dynamodb_table" "jobs" {
   }
 
   point_in_time_recovery {
-    enabled = false
+    enabled = true
   }
+
+  stream_enabled   = true
+  stream_view_type = "NEW_AND_OLD_IMAGES"
 
   tags = {
     Name = "${var.project_prefix}-${var.environment}-jobs"

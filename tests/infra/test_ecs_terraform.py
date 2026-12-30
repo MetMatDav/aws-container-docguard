@@ -33,10 +33,14 @@ def test_shared_ecr_s3_sqs_ddb_hardening() -> None:
     assert "sinceImagePulled" not in ecr_tf
 
     assert "aws_s3_bucket_public_access_block" in data_tf
+    assert "aws_s3_bucket_versioning" in data_tf
+    assert "aws_sqs_queue_policy" in data_tf
     assert 'variable = "aws:SecureTransport"' in data_tf
     assert 'billing_mode = "PAY_PER_REQUEST"' in data_tf
     assert 'name            = "status-created_at-index"' in data_tf
     assert "maxReceiveCount     = 3" in data_tf
+    assert "stream_enabled   = true" in data_tf
+    assert "enabled = true" in data_tf.split("point_in_time_recovery")[1]
 
 
 def test_ecs_network_isolates_worker_and_owns_ephemeral_nat() -> None:
@@ -56,11 +60,14 @@ def test_ecs_iam_enforces_least_privilege_and_confused_deputy_guards() -> None:
     assert 'variable = "aws:SourceAccount"' in iam_tf
     assert 'variable = "aws:SourceArn"' in iam_tf
 
-    # Extract api_task policy block to verify zero Bedrock permissions.
+    # Extract api_task policy block to verify zero Bedrock permissions and no unrestricted PutItem.
     api_policy_section = iam_tf.split('data "aws_iam_policy_document" "api_task"')[1].split(
         'resource "aws_iam_role_policy" "api_task"'
     )[0]
     assert "bedrock:" not in api_policy_section
+    assert "dynamodb:PutItem" not in api_policy_section
+    assert 'variable = "dynamodb:Attributes"' in api_policy_section
+    assert '"extraction"' not in api_policy_section
 
     # Worker policy must scope cross-region inference profile + wildcard foundation model ARN,
     # and restrict DynamoDB UpdateItem attributes with ForAllValues + Null guard.
@@ -72,6 +79,8 @@ def test_ecs_iam_enforces_least_privilege_and_confused_deputy_guards() -> None:
     assert 'test     = "Null"' in worker_policy_section
     assert 'variable = "dynamodb:Attributes"' in worker_policy_section
     assert 'variable = "dynamodb:ReturnValues"' in worker_policy_section
+    assert '"lease_expires_at"' in worker_policy_section
+    assert '"lease_token"' in worker_policy_section
     assert '"reviewed_at"' not in worker_policy_section
     assert '"reviewer_notes"' not in worker_policy_section
 

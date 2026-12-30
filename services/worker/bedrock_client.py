@@ -26,6 +26,7 @@ EXTRACTION_PROMPT = (
     "Extract the invoice fields and return compact JSON only with keys: "
     "invoice_number, vendor, currency, subtotal, tax, total, line_items, notes. "
     "Each line_items element must have description, quantity, unit_price, amount. "
+    "Return an empty string for currency if no currency is explicitly stated; never guess USD. "
     "Do not include workflow status or approval fields."
 )
 
@@ -96,7 +97,11 @@ class BedrockConverseClient:
         self._client = client or boto3.client(
             "bedrock-runtime",
             region_name=region_name,
-            config=Config(retries={"total_max_attempts": 5, "mode": "adaptive"}),
+            config=Config(
+                connect_timeout=5,
+                read_timeout=20,
+                retries={"total_max_attempts": 2, "mode": "adaptive"},
+            ),
         )
 
     def _build_content_blocks(
@@ -108,7 +113,7 @@ class BedrockConverseClient:
         page_pngs: list[bytes] | None,
     ) -> list[dict[str, Any]]:
         if route == ExtractionRoute.ROUTE_A_OCR:
-            return [{"text": f"{EXTRACTION_PROMPT}\n\nINVOICE TEXT:\n{extracted_text}"}]
+            return [{"text": f"INVOICE TEXT:\n{extracted_text}"}]
 
         if route == ExtractionRoute.ROUTE_B_PDF:
             return [
@@ -119,7 +124,7 @@ class BedrockConverseClient:
                         "source": {"bytes": pdf_bytes},
                     }
                 },
-                {"text": EXTRACTION_PROMPT},
+                {"text": "Extract the invoice fields from the attached PDF."},
             ]
 
         if route == ExtractionRoute.ROUTE_B_PNG:
@@ -128,7 +133,7 @@ class BedrockConverseClient:
             blocks: list[dict[str, Any]] = [
                 {"image": {"format": "png", "source": {"bytes": png}}} for png in page_pngs
             ]
-            blocks.append({"text": EXTRACTION_PROMPT})
+            blocks.append({"text": "Extract the invoice fields from the attached page images."})
             return blocks
 
         raise ValueError(f"Unsupported extraction route: {route}")
@@ -150,6 +155,7 @@ class BedrockConverseClient:
         t0 = time.perf_counter()
         response = self._client.converse(
             modelId=self._model_id,
+            system=[{"text": EXTRACTION_PROMPT}],
             messages=[{"role": "user", "content": content_blocks}],
             inferenceConfig={
                 "maxTokens": self._max_tokens,
@@ -234,7 +240,7 @@ class StubModelClient:
         payload = {
             "invoice_number": inv_match.group(1).strip() if inv_match else "UNKNOWN",
             "vendor": vendor_match.group(1).strip() if vendor_match else "Unknown Vendor",
-            "currency": currency_match.group(1).upper() if currency_match else "USD",
+            "currency": currency_match.group(1).upper() if currency_match else "",
             "subtotal": subtotal_match.group(1) if subtotal_match else "0.00",
             "tax": tax_match.group(1) if tax_match else "0.00",
             "total": total_match.group(1) if total_match else "0.00",

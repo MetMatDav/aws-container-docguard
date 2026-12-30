@@ -48,8 +48,11 @@ variable "allowed_ingress_cidrs" {
   type        = list(string)
 
   validation {
-    condition     = length(var.allowed_ingress_cidrs) > 0 && alltrue([for c in var.allowed_ingress_cidrs : can(cidrhost(c, 0))])
-    error_message = "Provide at least one valid IPv4 CIDR block in allowed_ingress_cidrs."
+    condition = (
+      length(var.allowed_ingress_cidrs) > 0 &&
+      alltrue([for c in var.allowed_ingress_cidrs : can(cidrhost(c, 0)) && c != "0.0.0.0/0"])
+    )
+    error_message = "Provide valid non-wildcard IPv4 CIDR blocks in allowed_ingress_cidrs (0.0.0.0/0 is forbidden)."
   }
 }
 

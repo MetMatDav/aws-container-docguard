@@ -43,9 +43,20 @@ spec:
           - UPDATE
         resources:
           - pods
+          - pods/ephemeralcontainers
   validations:
     - expression: >-
         object.spec.containers.all(c,
+          c.image.startsWith('123456789012.dkr.ecr.us-east-1.amazonaws.com/docguard-lab-') &&
+          c.image.contains(':v') &&
+          !c.image.endsWith(':latest')
+        ) &&
+        object.spec.?initContainers.orValue([]).all(c,
+          c.image.startsWith('123456789012.dkr.ecr.us-east-1.amazonaws.com/docguard-lab-') &&
+          c.image.contains(':v') &&
+          !c.image.endsWith(':latest')
+        ) &&
+        object.spec.?ephemeralContainers.orValue([]).all(c,
           c.image.startsWith('123456789012.dkr.ecr.us-east-1.amazonaws.com/docguard-lab-') &&
           c.image.contains(':v') &&
           !c.image.endsWith(':latest')

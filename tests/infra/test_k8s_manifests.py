@@ -93,11 +93,25 @@ def test_workloads_maintain_hardening_and_ecs_resource_parity(overlay_dir: Path)
         assert "/tmp" in mount_paths
 
     worker_netpol = _find_doc(docs, "NetworkPolicy", "docguard-worker-deny-ingress")
-    assert worker_netpol["spec"]["policyTypes"] == ["Ingress"]
-    assert worker_netpol["spec"]["ingress"] == []
-
     api_netpol = _find_doc(docs, "NetworkPolicy", "docguard-api-allow-http-only")
     assert api_netpol["spec"]["ingress"][0]["ports"] == [{"protocol": "TCP", "port": 8000}]
+    assert worker_netpol["spec"]["ingress"] == []
+    if overlay_dir == EKS_OVERLAY:
+        # EKS enforces two-sided L3/L4 isolation (ECS SG parity) without breaking local-kind.
+        assert worker_netpol["spec"]["policyTypes"] == ["Ingress", "Egress"]
+        assert any(
+            rule.get("to", [{}])[0].get("ipBlock", {}).get("cidr") == "169.254.170.23/32"
+            for rule in worker_netpol["spec"]["egress"]
+        )
+        assert any(
+            "169.254.0.0/16" in rule.get("to", [{}])[0].get("ipBlock", {}).get("except", [])
+            for rule in worker_netpol["spec"]["egress"]
+        )
+        assert "from" in api_netpol["spec"]["ingress"][0]
+        from_cidrs = [peer["ipBlock"]["cidr"] for peer in api_netpol["spec"]["ingress"][0]["from"]]
+        assert from_cidrs == ["10.42.0.0/24", "10.42.1.0/24"]
+    else:
+        assert worker_netpol["spec"]["policyTypes"] == ["Ingress"]
 
 
 def test_eks_overlay_uses_private_ecr_pod_identity_auto_alb_and_keda() -> None:
@@ -187,6 +201,24 @@ def test_kyverno_policies_enforce_all_four_guardrails() -> None:
     expr = eks_img_policy["spec"]["validations"][0]["expression"]
     assert "123456789012.dkr.ecr.us-east-1.amazonaws.com/docguard-lab-" in expr
     assert ":latest" in expr
+    assert "initContainers" in expr
+    assert "ephemeralContainers" in expr
+    assert (
+        "pods/ephemeralcontainers"
+        in eks_img_policy["spec"]["matchConstraints"]["resourceRules"][0]["resources"]
+    )
+
+    eks_non_root = _find_doc(
+        _render_kustomize(KYVERNO_EKS_OVERLAY),
+        "ValidatingPolicy",
+        "require-non-root-and-readonly-fs",
+    )
+    all_exprs = "\n".join(v["expression"] for v in eks_non_root["spec"]["validations"])
+    assert "hostPID" in all_exprs
+    assert "hostPath" in all_exprs
+    assert "initContainers" in all_exprs
+    assert "ephemeralContainers" in all_exprs
+    assert "capabilities" in all_exprs
 
 
 def test_failure_mode_5_rigged_fixtures_present() -> None:
@@ -195,6 +227,8 @@ def test_failure_mode_5_rigged_fixtures_present() -> None:
         "rigged-no-limits-pod.yaml",
         "rigged-no-cost-center-pod.yaml",
         "rigged-external-image-pod.yaml",
+        "rigged-container-root-override-pod.yaml",
+        "rigged-init-container-pod.yaml",
     ]
     for name in expected_fixtures:
         path = RIGGED_FIXTURES_DIR / name

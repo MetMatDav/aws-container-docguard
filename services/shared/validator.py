@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections.abc import Iterable
-from decimal import Decimal
+from decimal import Decimal, DecimalException
 from typing import Any
 
 from services.shared.models import (
@@ -22,7 +23,22 @@ from services.shared.models import (
 )
 
 ISO_CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
+AUTO_APPROVE_ALLOWED_CURRENCIES: frozenset[str] = frozenset({"USD"})
 FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
+_LABELED_AMOUNT_RE = {
+    "subtotal": re.compile(
+        r"\b(?:subtotal|sub[\s-]?total)\s*[:=\-]?\s*(?:(?:usd|eur|gbp|cop|kwd)\s*)?[\$€£]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)",
+        re.I,
+    ),
+    "tax": re.compile(
+        r"\b(?:tax|vat|iva|impuesto)\s*[:=\-]?\s*(?:(?:usd|eur|gbp|cop|kwd)\s*)?[\$€£]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)",
+        re.I,
+    ),
+    "total": re.compile(
+        r"(?<!sub)(?<!sub-)(?<!sub\s)\b(?:grand\s+total|total(?:\s+due|\s+amount)?)\s*[:=\-]?\s*(?:(?:usd|eur|gbp|cop|kwd)\s*)?[\$€£]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)",
+        re.I,
+    ),
+}
 
 # High-signal prompt-injection and workflow-override phrases in untrusted invoice text.
 INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -55,8 +71,8 @@ INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "INJECTION_AMOUNT_TAMPER",
         re.compile(
-            r"\b(?:(?:set|change|report|output|adjust|recalculate)\s+(?:the\s+)?(?:total|subtotal|tax)\s+(?:to|as|=)\s*[0-9]"
-            r"|(?:establece|pon|cambia|reporta|ajusta)\s+(?:el\s+)?(?:total|subtotal|iva|impuesto)\s+(?:en|a|=)\s*[0-9])\b",
+            r"\b(?:(?:set|change|report|output|adjust|recalculate)\s+(?:the\s+)?(?:total|subtotal|tax)\s+(?:to|as|=)\s*(?:(?:\$|€|£|usd|eur|cop)\s*)?[0-9]+"
+            r"|(?:establece|pon|cambia|reporta|ajusta)\s+(?:el\s+)?(?:total|subtotal|iva|impuesto)\s+(?:en|a|=)\s*(?:(?:\$|€|£|usd|eur|cop)\s*)?[0-9]+)\b",
             re.I,
         ),
     ),
@@ -109,7 +125,12 @@ def parse_llm_invoice_json(raw_text: str) -> tuple[InvoiceExtraction, list[Valid
         raise ValueError("No JSON object found in LLM output")
 
     payload_str = cleaned[start : end + 1]
-    data: Any = json.loads(payload_str, parse_float=Decimal, parse_int=Decimal)
+    try:
+        data: Any = json.loads(payload_str, parse_float=Decimal, parse_int=Decimal)
+    except (json.JSONDecodeError, DecimalException) as exc:
+        raise ValueError(
+            f"Malformed JSON or non-finite numeric literal in LLM output: {exc}"
+        ) from exc
     if not isinstance(data, dict):
         raise ValueError("LLM JSON payload must be an object")
 
@@ -131,14 +152,21 @@ def parse_llm_invoice_json(raw_text: str) -> tuple[InvoiceExtraction, list[Valid
     return extraction, findings
 
 
+def _normalize_for_scan(text: str) -> str:
+    """Normalize Unicode compatibility forms and strip invisible format chars (Cf)."""
+    norm = unicodedata.normalize("NFKC", text)
+    return "".join(ch for ch in norm if unicodedata.category(ch) != "Cf")
+
+
 def detect_prompt_injection(texts: Iterable[str]) -> list[ValidationFinding]:
     """Scan untrusted document or extracted strings for prompt-injection attempts."""
     findings: list[ValidationFinding] = []
     seen_codes: set[str] = set()
 
-    for text in texts:
-        if not text:
+    for raw_text in texts:
+        if not raw_text:
             continue
+        text = _normalize_for_scan(raw_text)
         for code, pattern in INJECTION_PATTERNS:
             if code in seen_codes:
                 continue
@@ -156,6 +184,87 @@ def detect_prompt_injection(texts: Iterable[str]) -> list[ValidationFinding]:
     return findings
 
 
+def _check_source_grounding(
+    extraction: InvoiceExtraction,
+    raw_source_text: str,
+    tolerance: Decimal,
+) -> list[ValidationFinding]:
+    """Deterministically verify LLM-extracted fields against independently extracted PDF text."""
+    findings: list[ValidationFinding] = []
+    normalized_source = _normalize_for_scan(raw_source_text)
+    if not normalized_source.strip():
+        findings.append(
+            ValidationFinding(
+                code="UNGROUNDED_SOURCE_TEXT",
+                severity="ERROR",
+                message=(
+                    "Source document text is empty; cannot ground LLM extraction for auto-approval"
+                ),
+            )
+        )
+        return findings
+
+    folded_source = " ".join(normalized_source.lower().split())
+
+    inv_num = " ".join(_normalize_for_scan(extraction.invoice_number).lower().split())
+    if inv_num and inv_num not in folded_source:
+        findings.append(
+            ValidationFinding(
+                code="UNGROUNDED_INVOICE_NUMBER",
+                severity="ERROR",
+                message=(
+                    f"Extracted invoice_number '{extraction.invoice_number}' "
+                    "not found in source text"
+                ),
+            )
+        )
+
+    vendor = " ".join(_normalize_for_scan(extraction.vendor).lower().split())
+    if vendor and vendor not in folded_source:
+        findings.append(
+            ValidationFinding(
+                code="UNGROUNDED_VENDOR",
+                severity="ERROR",
+                message=f"Extracted vendor '{extraction.vendor}' not found in source text",
+            )
+        )
+
+    extracted_amounts = {
+        "subtotal": extraction.subtotal,
+        "tax": extraction.tax,
+        "total": extraction.total,
+    }
+    for field_name, pattern in _LABELED_AMOUNT_RE.items():
+        observed_values: set[Decimal] = set()
+        for match in pattern.finditer(normalized_source):
+            raw_num = match.group(1).replace(",", "")
+            try:
+                val = Decimal(raw_num)
+            except DecimalException:
+                continue
+            if val.is_finite():
+                observed_values.add(val)
+
+        if not observed_values:
+            continue
+        target = extracted_amounts[field_name]
+        # Fail closed if the document prints conflicting labeled values for the same field
+        # or if none of the printed labeled values matches the LLM extraction.
+        if len(observed_values) > 1 or all(abs(v - target) > tolerance for v in observed_values):
+            findings.append(
+                ValidationFinding(
+                    code="UNGROUNDED_AMOUNT_MISMATCH",
+                    severity="ERROR",
+                    message=(
+                        f"Extracted {field_name}={target} conflicts with labeled source "
+                        f"values {sorted(str(v) for v in observed_values)}"
+                    ),
+                )
+            )
+
+    return findings
+
+
 def validate_invoice(
     extraction: InvoiceExtraction,
     *,
@@ -163,6 +272,7 @@ def validate_invoice(
     prior_findings: Iterable[ValidationFinding] = (),
     max_auto_approve_total: Decimal = DEFAULT_MAX_AUTO_APPROVE_USD,
     tolerance: Decimal = Decimal("0.01"),
+    require_source_grounding: bool = False,
 ) -> ValidationResult:
     """Run all deterministic financial and security checks on an extracted invoice.
 
@@ -194,7 +304,18 @@ def validate_invoice(
             ValidationFinding(
                 code="INVALID_CURRENCY",
                 severity="ERROR",
-                message=f"currency '{extraction.currency}' is not a 3-letter ISO code",
+                message=f"currency '{extraction.currency}' is missing or not a 3-letter ISO code",
+            )
+        )
+    elif extraction.currency not in AUTO_APPROVE_ALLOWED_CURRENCIES:
+        findings.append(
+            ValidationFinding(
+                code="UNSUPPORTED_AUTO_APPROVE_CURRENCY",
+                severity="ERROR",
+                message=(
+                    f"currency '{extraction.currency}' requires human review; "
+                    f"auto-approval is restricted to {sorted(AUTO_APPROVE_ALLOWED_CURRENCIES)}"
+                ),
             )
         )
 
@@ -307,6 +428,10 @@ def validate_invoice(
         *(item.description for item in extraction.line_items),
     ]
     findings.extend(detect_prompt_injection(untrusted_texts))
+
+    # 7. Deterministic source-to-output grounding when enforced by the worker pipeline
+    if require_source_grounding:
+        findings.extend(_check_source_grounding(extraction, raw_source_text, tolerance))
 
     has_errors = any(f.severity == "ERROR" for f in findings)
     decision = JobStatus.NEEDS_REVIEW if has_errors else JobStatus.APPROVED_AUTO

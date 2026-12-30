@@ -39,7 +39,8 @@ Read only the file needed for the current task to avoid burning tokens. **Never 
 | Approved system architecture & trust boundaries | `docs/architecture.md` |
 | $20 USD budget cap, alerts & ephemeral teardown ledger | `docs/budget-and-finops.md` |
 | Architecture Decision Records (index & templates) | `docs/adr/README.md` |
-| Measured Bedrock & ECS-vs-EKS benchmark evidence | `docs/evidence/README.md` |
+| Measured Bedrock, ECS-vs-EKS & security audit evidence | `docs/evidence/README.md` |
+| Adversarial AWS security audit & remediation ledger (`2026-12-30`) | `docs/evidence/security-audit-2026-12-30.md` |
 | Approved design spec *(read on demand only)* | `docs/superpowers/specs/2026-12-24-aws-container-docguard-design.md` |
 | Phased implementation roadmap *(read on demand only)* | `docs/superpowers/plans/2026-12-24-master-roadmap.md` |
 | Phase 4 handoff & readiness brief *(completed)* | `docs/superpowers/plans/2026-12-28-phase-4-eks-handoff.md` |
@@ -47,7 +48,7 @@ Read only the file needed for the current task to avoid burning tokens. **Never 
 
 ## Planned code layout
 
-- `services/api/` — FastAPI REST service, minimal static UI (`GET /`), input validator, Dockerfile
+- `services/api/` — FastAPI REST service, HS256 JWT RBAC (`auth.py`), minimal static UI (`GET /`), bounded PDF guard, Dockerfile
 - `services/worker/` — SQS consumer, `pymupdf`/`tesseract` extractor, Bedrock Converse client, deterministic validator, Dockerfile
 - `infra/shared/` — Terraform: AWS Budgets, ECR, S3, SQS+DLQ, DynamoDB, VPC
 - `infra/ecs/` — Terraform: ECS Cluster, Fargate/Spot services, ALB, SQS autoscaling

@@ -39,9 +39,10 @@ Full synthesis: [`docs/evidence/ecs-vs-eks-benchmark.md`](docs/evidence/ecs-vs-e
 **Honest FinOps verdict ([`ADR-0006`](docs/adr/0006-ecs-vs-eks-break-even-criteria.md)):** For a standalone I/O-bound AI pipeline where Bedrock (`$0.66/1k`) is **80x larger** than worker compute (`$0.008/1k`), **Amazon ECS Fargate + Fargate Spot is the right default** (zero control-plane fee, Firecracker microVM isolation, minimal ops). Promote to **Amazon EKS Auto Mode + KEDA + Spot** when amortizing across **`>= 10–15` microservices**, when a **sub-60s burst scale-out SLA** matters, on **CPU/GPU-bound workloads**, or when **cluster-wide Kyverno CEL admission guardrails** are mandatory.
 
 ### 3. Security & Verification Bar
-Full audit: [`docs/evidence/security-and-guardrails-evidence.md`](docs/evidence/security-and-guardrails-evidence.md)
+Full audits: [`docs/evidence/security-and-guardrails-evidence.md`](docs/evidence/security-and-guardrails-evidence.md) | [`docs/evidence/security-audit-2026-12-30.md`](docs/evidence/security-audit-2026-12-30.md)
 
-- **Automated test suite:** `69` offline tests (`unit`, `adversarial`, `property` Hypothesis financial/state-machine invariants, `infra` Terraform/Dockerfile/Kustomize, `docs` public-repo hygiene) + `4` live Kyverno admission webhook tests (`DOCGUARD_LIVE_K8S_TEST=1`, `9/9 passed` on `kind` and live EKS `1.37`).
+- **Adversarial AWS security audit (`2026-12-30`):** Two-pass offline `security-aws-audit` (`standard` profile, `57/58` agents) surfaced **14 confirmed findings (`6 HIGH`, `6 MEDIUM`, `2 LOW`)**, **4 `needs_validation` deployment/account leads**, and **2 deferred Wave 2 units**. **13/14** confirmed findings are remediated in code, Terraform, Kubernetes manifests, Kyverno CEL policies, and regression tests; `HIGH-02` (worker IAM single-table `status` overload) and the `4` live account/deployment leads (blocked on expired AWS SSO tokens) are documented explicitly as open production/deployment prerequisites.
+- **Automated test suite:** `84` offline tests (`unit`, `adversarial` incl. `15` audit-remediation regression tests, `property` Hypothesis financial/state-machine invariants, `infra` Terraform/Dockerfile/Kustomize, `docs` public-repo hygiene) + `4` live Kyverno admission webhook tests (`DOCGUARD_LIVE_K8S_TEST=1`, `9/9 passed` on `kind` and live EKS `1.37`).
 - **IAM Access Analyzer (`validate-policy`):** **`0` findings** across all ECS Task/Execution roles, EKS Pod Identity roles (`api`, `worker`, `keda`), and TLS-only S3 bucket policy (including live remediation of `DYNAMODB_ATTRIBUTES_WITHOUT_RETURN_VALUES`).
 - **Supply chain:** `0` HIGH / `0` CRITICAL fixed CVEs in Trivy (`--ignore-unfixed`), immutable ECR tags (`v0.3.1`), ECR Basic `scanOnPush` verified.
 
@@ -67,5 +68,5 @@ docker compose up --build
 - [Architecture overview](docs/architecture.md)
 - [Budget, Cost Explorer reconciliation & FinOps guardrails](docs/budget-and-finops.md)
 - [Architecture Decision Records (ADRs 0001–0008, all Accepted)](docs/adr/README.md)
-- [Measured evidence and benchmarks (6 reports)](docs/evidence/README.md)
+- [Measured evidence and benchmarks (7 reports)](docs/evidence/README.md)
 - [Agent context and load-on-demand map](AGENTS.md)

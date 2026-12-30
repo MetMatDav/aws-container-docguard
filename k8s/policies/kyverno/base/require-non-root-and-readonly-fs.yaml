@@ -43,20 +43,72 @@ spec:
           - UPDATE
         resources:
           - pods
+          - pods/ephemeralcontainers
   validations:
+    - expression: >-
+        !object.spec.?hostNetwork.orValue(false) &&
+        !object.spec.?hostPID.orValue(false) &&
+        !object.spec.?hostIPC.orValue(false) &&
+        object.spec.?volumes.orValue([]).all(v, !has(v.hostPath))
+      message: >-
+        Host namespaces (hostNetwork, hostPID, hostIPC) and hostPath volumes
+        are forbidden.
     - expression: >-
         has(object.spec.securityContext) &&
         object.spec.securityContext.?runAsNonRoot.orValue(false) == true &&
-        object.spec.securityContext.?runAsUser.orValue(0) > 0
+        object.spec.securityContext.?runAsUser.orValue(0) > 0 &&
+        object.spec.securityContext.?seccompProfile.?type.orValue('') in ['RuntimeDefault', 'Localhost']
       message: >-
-        Pods must set spec.securityContext.runAsNonRoot=true and a non-zero
-        spec.securityContext.runAsUser.
+        Pods must set spec.securityContext.runAsNonRoot=true, a non-zero
+        spec.securityContext.runAsUser, and seccompProfile.type RuntimeDefault
+        or Localhost.
     - expression: >-
         object.spec.containers.all(c,
           has(c.securityContext) &&
+          c.securityContext.?privileged.orValue(false) == false &&
+          c.securityContext.?runAsNonRoot.orValue(true) == true &&
+          (!has(c.securityContext.runAsUser) || c.securityContext.runAsUser > 0) &&
           c.securityContext.?readOnlyRootFilesystem.orValue(false) == true &&
-          c.securityContext.?allowPrivilegeEscalation.orValue(true) == false
+          c.securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
+          c.securityContext.?procMount.orValue('Default') == 'Default' &&
+          (!has(c.securityContext.seccompProfile) ||
+            c.securityContext.seccompProfile.?type.orValue('') in ['RuntimeDefault', 'Localhost']) &&
+          c.?ports.orValue([]).all(p, p.?hostPort.orValue(0) == 0) &&
+          has(c.securityContext.capabilities) &&
+          c.securityContext.capabilities.?drop.orValue([]).exists(d, d == 'ALL') &&
+          size(c.securityContext.capabilities.?add.orValue([])) == 0
+        ) &&
+        object.spec.?initContainers.orValue([]).all(c,
+          has(c.securityContext) &&
+          c.securityContext.?privileged.orValue(false) == false &&
+          c.securityContext.?runAsNonRoot.orValue(true) == true &&
+          (!has(c.securityContext.runAsUser) || c.securityContext.runAsUser > 0) &&
+          c.securityContext.?readOnlyRootFilesystem.orValue(false) == true &&
+          c.securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
+          c.securityContext.?procMount.orValue('Default') == 'Default' &&
+          (!has(c.securityContext.seccompProfile) ||
+            c.securityContext.seccompProfile.?type.orValue('') in ['RuntimeDefault', 'Localhost']) &&
+          c.?ports.orValue([]).all(p, p.?hostPort.orValue(0) == 0) &&
+          has(c.securityContext.capabilities) &&
+          c.securityContext.capabilities.?drop.orValue([]).exists(d, d == 'ALL') &&
+          size(c.securityContext.capabilities.?add.orValue([])) == 0
+        ) &&
+        object.spec.?ephemeralContainers.orValue([]).all(c,
+          has(c.securityContext) &&
+          c.securityContext.?privileged.orValue(false) == false &&
+          c.securityContext.?runAsNonRoot.orValue(true) == true &&
+          (!has(c.securityContext.runAsUser) || c.securityContext.runAsUser > 0) &&
+          c.securityContext.?readOnlyRootFilesystem.orValue(false) == true &&
+          c.securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
+          c.securityContext.?procMount.orValue('Default') == 'Default' &&
+          (!has(c.securityContext.seccompProfile) ||
+            c.securityContext.seccompProfile.?type.orValue('') in ['RuntimeDefault', 'Localhost']) &&
+          has(c.securityContext.capabilities) &&
+          c.securityContext.capabilities.?drop.orValue([]).exists(d, d == 'ALL') &&
+          size(c.securityContext.capabilities.?add.orValue([])) == 0
         )
       message: >-
-        Every container must set securityContext.readOnlyRootFilesystem=true
-        and securityContext.allowPrivilegeEscalation=false.
+        Every container (including initContainers and ephemeralContainers) must
+        run non-root, enforce RuntimeDefault/Localhost seccomp and Default
+        procMount, omit hostPort, disable privilege escalation, drop ALL
+        capabilities with none added, and mount a read-only root filesystem.
