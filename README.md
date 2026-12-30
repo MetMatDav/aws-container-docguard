@@ -1,6 +1,6 @@
 # aws-container-docguard
 
-Containerized document-processing and invoice-auditing pipeline on AWS (`us-east-1`), built to benchmark **Amazon ECS (Fargate / Fargate Spot)** vs. **Amazon EKS (Auto Mode + KEDA + Spot)** and **multi-provider Amazon Bedrock models** under strict security guardrails and a **$20.00 USD total lab budget** (completed at **`~$0.55 USD`** — **97.2% under budget**).
+Containerized document-processing and invoice-auditing pipeline on AWS (`us-east-1`), built to benchmark **Amazon ECS (Fargate / Fargate Spot)** vs. **Amazon EKS (Auto Mode + KEDA + Spot)** and **multi-provider Amazon Bedrock models** under strict security guardrails and a **$20.00 USD total lab budget** (settled at **`$0.70 USD`** in AWS Cost Explorer / `$0.701 USD` in AWS Budgets — **96.5% under budget**).
 
 ## Three Lines of Engineering
 
